@@ -72,6 +72,30 @@ func TestServerCapabilitiesAcceptsGoplsUnions(t *testing.T) {
 	}
 }
 
+func TestServerCapabilitiesNumericTextDocumentSync(t *testing.T) {
+	var caps ServerCapabilities
+	if err := json.Unmarshal([]byte(`{"textDocumentSync":2}`), &caps); err != nil {
+		t.Fatal(err)
+	}
+	sync := caps.TextDocumentSync
+	if sync == nil || sync.Change != SyncIncremental || sync.OpenClose == nil || !*sync.OpenClose {
+		t.Fatalf("textDocumentSync = %+v, want incremental open/close sync", sync)
+	}
+	if sync.Save == nil || sync.Save.IncludeText == nil || *sync.Save.IncludeText {
+		t.Errorf("save = %+v, want save without text", sync.Save)
+	}
+}
+
+func TestServerCapabilitiesSyncNoneIsUnsupported(t *testing.T) {
+	var caps ServerCapabilities
+	if err := json.Unmarshal([]byte(`{"textDocumentSync":0}`), &caps); err != nil {
+		t.Fatal(err)
+	}
+	if caps.TextDocumentSync != nil {
+		t.Error("textDocumentSync: 0 should be nil")
+	}
+}
+
 func TestServerCapabilitiesFalseMeansUnsupported(t *testing.T) {
 	const body = `{
 	  "codeActionProvider": false,
