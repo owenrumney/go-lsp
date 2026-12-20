@@ -2,8 +2,9 @@ package lsp
 
 import "encoding/json"
 
-// UnmarshalJSON tolerates servers that send an options object where this
-// struct types a provider as a bool.
+// UnmarshalJSON accepts numeric textDocumentSync kinds. It also tolerates
+// servers that send an options object where this struct types a provider
+// as a bool.
 //
 // The spec types these as `boolean | XOptions`. Fields typed here as options
 // handle the union themselves through their own UnmarshalJSON and Enabled;
@@ -15,6 +16,7 @@ func (c *ServerCapabilities) UnmarshalJSON(data []byte) error {
 
 	var shadow struct {
 		plain
+		TextDocumentSync                json.RawMessage `json:"textDocumentSync,omitempty"`
 		HoverProvider                   json.RawMessage `json:"hoverProvider,omitempty"`
 		DeclarationProvider             json.RawMessage `json:"declarationProvider,omitempty"`
 		DefinitionProvider              json.RawMessage `json:"definitionProvider,omitempty"`
@@ -37,8 +39,13 @@ func (c *ServerCapabilities) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &shadow); err != nil {
 		return err
 	}
+	sync, err := textDocumentSyncFromJSON(shadow.TextDocumentSync)
+	if err != nil {
+		return err
+	}
 	*c = ServerCapabilities(shadow.plain)
 
+	c.TextDocumentSync = sync
 	c.HoverProvider = providerBool(shadow.HoverProvider)
 	c.DeclarationProvider = providerBool(shadow.DeclarationProvider)
 	c.DefinitionProvider = providerBool(shadow.DefinitionProvider)
@@ -58,6 +65,36 @@ func (c *ServerCapabilities) UnmarshalJSON(data []byte) error {
 	c.InlineValueProvider = providerBool(shadow.InlineValueProvider)
 
 	return nil
+}
+
+// textDocumentSyncFromJSON reads TextDocumentSyncOptions | TextDocumentSyncKind.
+// Pyright and typescript-language-server send the numeric form.
+func textDocumentSyncFromJSON(raw json.RawMessage) (*TextDocumentSyncOptions, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+
+	var kind TextDocumentSyncKind
+	if err := json.Unmarshal(raw, &kind); err == nil {
+		// Client.Supports treats a non-nil field as support for sync.
+		if kind == SyncNone {
+			return nil, nil
+		}
+		// Like the VS Code client, open and close documents and send
+		// save notifications without the document text.
+		openClose, includeText := true, false
+		return &TextDocumentSyncOptions{
+			OpenClose: &openClose,
+			Change:    kind,
+			Save:      &SaveOptions{IncludeText: &includeText},
+		}, nil
+	}
+
+	var opts TextDocumentSyncOptions
+	if err := json.Unmarshal(raw, &opts); err != nil {
+		return nil, err
+	}
+	return &opts, nil
 }
 
 func providerBool(raw json.RawMessage) *bool {
