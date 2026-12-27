@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/owenrumney/go-lsp/internal/jsonrpc"
 	"github.com/owenrumney/go-lsp/lsp"
 	"github.com/owenrumney/go-lsp/server"
 	"github.com/owenrumney/go-lsp/servertest"
@@ -324,59 +325,51 @@ func TestAdditionalTypedRequestHelpers(t *testing.T) {
 		})
 	})
 
-	if got, err := h.SignatureHelp(uri, 0, 0); err != nil || got == nil || len(got.Signatures) != 1 {
-		t.Fatalf("signature help = %+v, %v", got, err)
+	checkResult(t, "signature help", func() (*lsp.SignatureHelp, error) { return h.SignatureHelp(uri, 0, 0) },
+		func(got *lsp.SignatureHelp) bool { return len(got.Signatures) == 1 })
+	checkResult(t, "resolve completion", func() (*lsp.CompletionItem, error) {
+		return h.ResolveCompletionItem(&lsp.CompletionItem{Label: "complete"})
+	}, func(got *lsp.CompletionItem) bool { return got.Detail == "resolved" })
+	checkResult(t, "resolve code action", func() (*lsp.CodeAction, error) { return h.ResolveCodeAction(&lsp.CodeAction{Title: "Fix"}) },
+		func(got *lsp.CodeAction) bool { return got.Command != nil })
+	checkResult(t, "resolve code lens", func() (*lsp.CodeLens, error) { return h.ResolveCodeLens(&lsp.CodeLens{Range: r}) },
+		func(got *lsp.CodeLens) bool { return got.Command != nil })
+	checkResult(t, "resolve document link", func() (*lsp.DocumentLink, error) { return h.ResolveDocumentLink(&lsp.DocumentLink{Range: r}) },
+		func(got *lsp.DocumentLink) bool { return got.Tooltip == "resolved" })
+	checkResult(t, "resolve inlay hint", func() (*lsp.InlayHint, error) {
+		return h.ResolveInlayHint(&lsp.InlayHint{Label: json.RawMessage(`"hint"`)})
+	}, func(got *lsp.InlayHint) bool { return got.Tooltip != nil })
+	checkResult(t, "rename", func() (*lsp.WorkspaceEdit, error) { return h.Rename(uri, 0, 0, "new") }, hasOneChange)
+	checkResult(t, "prepare rename", func() (*lsp.PrepareRenameResult, error) { return h.PrepareRename(uri, 0, 0) },
+		func(got *lsp.PrepareRenameResult) bool { return got.Placeholder == "old" })
+	checkResult(t, "linked editing", func() (*lsp.LinkedEditingRanges, error) { return h.LinkedEditingRange(uri, 0, 0) },
+		func(got *lsp.LinkedEditingRanges) bool { return got.WordPattern != "" })
+	checkResult(t, "workspace diagnostic", func() (*lsp.WorkspaceDiagnosticReport, error) {
+		return h.WorkspaceDiagnostic(&lsp.WorkspaceDiagnosticParams{})
+	}, func(got *lsp.WorkspaceDiagnosticReport) bool { return len(got.Items) == 1 })
+	checkResult(t, "semantic full", func() (*lsp.SemanticTokens, error) { return h.SemanticTokensFull(uri) },
+		func(got *lsp.SemanticTokens) bool { return got.ResultID == "full" })
+	checkResult(t, "semantic delta", func() (*lsp.SemanticTokensDelta, error) { return h.SemanticTokensDelta(uri, "full") },
+		func(got *lsp.SemanticTokensDelta) bool { return got.ResultID == "delta" })
+	checkResult(t, "semantic range", func() (*lsp.SemanticTokens, error) { return h.SemanticTokensRange(uri, r) },
+		func(got *lsp.SemanticTokens) bool { return len(got.Data) > 0 })
+	checkResult(t, "will create", func() (*lsp.WorkspaceEdit, error) {
+		return h.WillCreateFiles([]lsp.FileCreate{{URI: string(uri)}})
+	}, hasOneChange)
+	checkResult(t, "will rename", func() (*lsp.WorkspaceEdit, error) {
+		return h.WillRenameFiles([]lsp.FileRename{{OldURI: string(uri), NewURI: "file:///new.go"}})
+	}, hasOneChange)
+	checkResult(t, "will delete", func() (*lsp.WorkspaceEdit, error) {
+		return h.WillDeleteFiles([]lsp.FileDelete{{URI: string(uri)}})
+	}, hasOneChange)
+
+	report, err := h.DocumentDiagnostic(&lsp.DocumentDiagnosticParams{TextDocument: lsp.TextDocumentIdentifier{URI: uri}})
+	if err != nil || !strings.Contains(string(report), `"full"`) {
+		t.Fatalf("document diagnostic = %s, %v", report, err)
 	}
-	if got, err := h.ResolveCompletionItem(&lsp.CompletionItem{Label: "complete"}); err != nil || got.Detail != "resolved" {
-		t.Fatalf("resolve completion = %+v, %v", got, err)
-	}
-	if got, err := h.ResolveCodeAction(&lsp.CodeAction{Title: "Fix"}); err != nil || got.Command == nil {
-		t.Fatalf("resolve code action = %+v, %v", got, err)
-	}
-	if got, err := h.ResolveCodeLens(&lsp.CodeLens{Range: r}); err != nil || got.Command == nil {
-		t.Fatalf("resolve code lens = %+v, %v", got, err)
-	}
-	if got, err := h.ResolveDocumentLink(&lsp.DocumentLink{Range: r}); err != nil || got.Tooltip != "resolved" {
-		t.Fatalf("resolve document link = %+v, %v", got, err)
-	}
-	if got, err := h.ResolveInlayHint(&lsp.InlayHint{Label: json.RawMessage(`"hint"`)}); err != nil || got.Tooltip == nil {
-		t.Fatalf("resolve inlay hint = %+v, %v", got, err)
-	}
-	if got, err := h.Rename(uri, 0, 0, "new"); err != nil || got == nil || len(got.Changes) != 1 {
-		t.Fatalf("rename = %+v, %v", got, err)
-	}
-	if got, err := h.PrepareRename(uri, 0, 0); err != nil || got.Placeholder != "old" {
-		t.Fatalf("prepare rename = %+v, %v", got, err)
-	}
-	if got, err := h.LinkedEditingRange(uri, 0, 0); err != nil || got.WordPattern == "" {
-		t.Fatalf("linked editing = %+v, %v", got, err)
-	}
-	if got, err := h.DocumentDiagnostic(&lsp.DocumentDiagnosticParams{TextDocument: lsp.TextDocumentIdentifier{URI: uri}}); err != nil || !strings.Contains(string(got), `"full"`) {
-		t.Fatalf("document diagnostic = %s, %v", got, err)
-	}
-	if got, err := h.WorkspaceDiagnostic(&lsp.WorkspaceDiagnosticParams{}); err != nil || got == nil || len(got.Items) != 1 {
-		t.Fatalf("workspace diagnostic = %+v, %v", got, err)
-	}
-	if got, err := h.SemanticTokensFull(uri); err != nil || got.ResultID != "full" {
-		t.Fatalf("semantic full = %+v, %v", got, err)
-	}
-	if got, err := h.SemanticTokensDelta(uri, "full"); err != nil || got.ResultID != "delta" {
-		t.Fatalf("semantic delta = %+v, %v", got, err)
-	}
-	if got, err := h.SemanticTokensRange(uri, r); err != nil || len(got.Data) == 0 {
-		t.Fatalf("semantic range = %+v, %v", got, err)
-	}
-	if got, err := h.WillCreateFiles([]lsp.FileCreate{{URI: string(uri)}}); err != nil || got == nil || len(got.Changes) != 1 {
-		t.Fatalf("will create = %+v, %v", got, err)
-	}
-	if got, err := h.WillRenameFiles([]lsp.FileRename{{OldURI: string(uri), NewURI: "file:///new.go"}}); err != nil || got == nil || len(got.Changes) != 1 {
-		t.Fatalf("will rename = %+v, %v", got, err)
-	}
-	if got, err := h.WillDeleteFiles([]lsp.FileDelete{{URI: string(uri)}}); err != nil || got == nil || len(got.Changes) != 1 {
-		t.Fatalf("will delete = %+v, %v", got, err)
-	}
-	if got, err := h.ExecuteCommand("echo", nil); err != nil || !strings.Contains(string(got), "echo") {
-		t.Fatalf("execute command = %s, %v", got, err)
+	echoed, err := h.ExecuteCommand("echo", nil)
+	if err != nil || !strings.Contains(string(echoed), "echo") {
+		t.Fatalf("execute command = %s, %v", echoed, err)
 	}
 }
 
@@ -384,31 +377,29 @@ func TestWorkspaceNotificationHelpers(t *testing.T) {
 	handler := &fullHandler{events: make(chan string, 4)}
 	h := servertest.New(t, handler)
 
-	if err := h.DidChangeWorkspaceFolders(&lsp.DidChangeWorkspaceFoldersParams{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.DidChangeConfiguration(&lsp.DidChangeConfigurationParams{Settings: map[string]any{"x": true}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.DidChangeWatchedFiles(&lsp.DidChangeWatchedFilesParams{Changes: []lsp.FileEvent{{URI: "file:///x.go"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.SetTrace(lsp.TraceVerbose); err != nil {
-		t.Fatal(err)
-	}
+	noError(t, h.DidChangeWorkspaceFolders(&lsp.DidChangeWorkspaceFoldersParams{}))
+	noError(t, h.DidChangeConfiguration(&lsp.DidChangeConfigurationParams{Settings: map[string]any{"x": true}}))
+	noError(t, h.DidChangeWatchedFiles(&lsp.DidChangeWatchedFilesParams{Changes: []lsp.FileEvent{{URI: "file:///x.go"}}}))
+	noError(t, h.SetTrace(lsp.TraceVerbose))
 
+	waitForEvents(t, handler.events, 4)
+	if !handler.workspaceFoldersChanged || !handler.configurationChanged || !handler.watchedFilesChanged || handler.trace != lsp.TraceVerbose {
+		t.Fatalf("notifications not recorded: workspace=%v config=%v watched=%v trace=%q",
+			handler.workspaceFoldersChanged, handler.configurationChanged, handler.watchedFilesChanged, handler.trace)
+	}
+}
+
+// waitForEvents waits for n distinct events.
+func waitForEvents(t *testing.T, events <-chan string, n int) {
+	t.Helper()
 	seen := map[string]bool{}
-	for len(seen) < 4 {
+	for len(seen) < n {
 		select {
-		case event := <-handler.events:
+		case event := <-events:
 			seen[event] = true
 		case <-time.After(2 * time.Second):
 			t.Fatalf("timed out waiting for notification events: %v", seen)
 		}
-	}
-	if !handler.workspaceFoldersChanged || !handler.configurationChanged || !handler.watchedFilesChanged || handler.trace != lsp.TraceVerbose {
-		t.Fatalf("notifications not recorded: workspace=%v config=%v watched=%v trace=%q",
-			handler.workspaceFoldersChanged, handler.configurationChanged, handler.watchedFilesChanged, handler.trace)
 	}
 }
 
@@ -503,6 +494,16 @@ func TestClientRegisterCapabilityRequest(t *testing.T) {
 	}
 	if !strings.Contains(string(req.Params), "watch-go-files") || !strings.Contains(string(req.Params), "**/*.go") {
 		t.Fatalf("client request params = %s", req.Params)
+	}
+}
+
+func TestClientRegisterCapabilityRejected(t *testing.T) {
+	h := servertest.New(t, &fullHandler{})
+	h.SetClientError("client/registerCapability", errors.New("not supported"))
+
+	_, err := h.ExecuteCommand("register", nil)
+	if err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("err = %v, want the client rejection", err)
 	}
 }
 
@@ -602,8 +603,9 @@ func TestCallAsyncAndCancelRequest(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected cancellation error")
 	}
-	if !strings.Contains(err.Error(), "cancel") && !errors.Is(err, context.Canceled) {
-		t.Fatalf("error = %v", err)
+	respErr, ok := errors.AsType[*jsonrpc.ResponseError](err)
+	if !ok || respErr.Code != jsonrpc.CodeRequestCancelled {
+		t.Fatalf("error = %v, want RequestCancelled", err)
 	}
 }
 
@@ -617,6 +619,16 @@ func checkCall[T any](t *testing.T, name string, fn func() ([]T, error)) {
 		t.Fatalf("%s returned no results", name)
 	}
 }
+
+func checkResult[T any](t *testing.T, name string, fn func() (*T, error), valid func(*T) bool) {
+	t.Helper()
+	got, err := fn()
+	if err != nil || got == nil || !valid(got) {
+		t.Fatalf("%s = %+v, %v", name, got, err)
+	}
+}
+
+func hasOneChange(edit *lsp.WorkspaceEdit) bool { return len(edit.Changes) == 1 }
 
 func testRange() lsp.Range {
 	return lsp.Range{

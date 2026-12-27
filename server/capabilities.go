@@ -5,200 +5,92 @@ import "github.com/owenrumney/go-lsp/lsp"
 var enabled = true
 
 func buildCapabilities(handler any) lsp.ServerCapabilities {
-	var caps lsp.ServerCapabilities
-
-	if _, ok := handler.(TextDocumentSyncHandler); ok {
-		caps.TextDocumentSync = textDocumentSyncOptions(handler)
-	}
-
-	if _, ok := handler.(CompletionHandler); ok {
-		opts := &lsp.CompletionOptions{}
-		if _, ok := handler.(CompletionResolveHandler); ok {
-			opts.ResolveProvider = &enabled
-		}
-		caps.CompletionProvider = opts
-	}
-
-	if _, ok := handler.(HoverHandler); ok {
-		caps.HoverProvider = &enabled
-	}
-
-	if _, ok := handler.(SignatureHelpHandler); ok {
-		caps.SignatureHelpProvider = &lsp.SignatureHelpOptions{}
-	}
-
-	if implementsEither[DeclarationHandler, DeclarationLinkHandler](handler) {
-		caps.DeclarationProvider = &enabled
-	}
-
-	if implementsEither[DefinitionHandler, DefinitionLinkHandler](handler) {
-		caps.DefinitionProvider = &enabled
-	}
-
-	if implementsEither[TypeDefinitionHandler, TypeDefinitionLinkHandler](handler) {
-		caps.TypeDefinitionProvider = &enabled
-	}
-
-	if implementsEither[ImplementationHandler, ImplementationLinkHandler](handler) {
-		caps.ImplementationProvider = &enabled
-	}
-
-	if _, ok := handler.(ReferencesHandler); ok {
-		caps.ReferencesProvider = &enabled
-	}
-
-	if _, ok := handler.(DocumentHighlightHandler); ok {
-		caps.DocumentHighlightProvider = &enabled
-	}
-
-	if _, ok := handler.(DocumentSymbolHandler); ok {
-		caps.DocumentSymbolProvider = &lsp.DocumentSymbolOptions{}
-	}
-
-	if _, ok := handler.(CodeActionHandler); ok {
-		opts := &lsp.CodeActionOptions{}
-		if _, ok := handler.(CodeActionResolveHandler); ok {
-			opts.ResolveProvider = &enabled
-		}
-		caps.CodeActionProvider = opts
-	}
-
-	if _, ok := handler.(CodeLensHandler); ok {
-		opts := &lsp.CodeLensOptions{}
-		if _, ok := handler.(CodeLensResolveHandler); ok {
-			opts.ResolveProvider = &enabled
-		}
-		caps.CodeLensProvider = opts
-	}
-
-	if _, ok := handler.(DocumentLinkHandler); ok {
-		opts := &lsp.DocumentLinkOptions{}
-		if _, ok := handler.(DocumentLinkResolveHandler); ok {
-			opts.ResolveProvider = &enabled
-		}
-		caps.DocumentLinkProvider = opts
-	}
-
-	if _, ok := handler.(DocumentColorHandler); ok {
-		caps.ColorProvider = &enabled
-	}
-
-	if _, ok := handler.(DocumentFormattingHandler); ok {
-		caps.DocumentFormattingProvider = &enabled
-	}
-
-	if _, ok := handler.(DocumentRangeFormattingHandler); ok {
-		caps.DocumentRangeFormattingProvider = &enabled
-	}
-
-	if _, ok := handler.(RenameHandler); ok {
-		opts := &lsp.RenameOptions{}
-		if _, ok := handler.(PrepareRenameHandler); ok {
-			opts.PrepareProvider = &enabled
-		}
-		caps.RenameProvider = opts
-	}
-
-	if _, ok := handler.(FoldingRangeHandler); ok {
-		caps.FoldingRangeProvider = &enabled
-	}
-
-	if _, ok := handler.(SelectionRangeHandler); ok {
-		caps.SelectionRangeProvider = &enabled
-	}
-
-	if _, ok := handler.(LinkedEditingRangeHandler); ok {
-		caps.LinkedEditingRangeProvider = &enabled
-	}
-
-	if _, ok := handler.(CallHierarchyHandler); ok {
-		caps.CallHierarchyProvider = &enabled
-	}
-
-	if _, ok := handler.(MonikerHandler); ok {
-		caps.MonikerProvider = &enabled
-	}
-
-	if _, ok := handler.(TypeHierarchyHandler); ok {
-		caps.TypeHierarchyProvider = &enabled
-	}
-
-	if _, ok := handler.(InlayHintHandler); ok {
-		opts := &lsp.InlayHintOptions{}
-		if _, ok := handler.(InlayHintResolveHandler); ok {
-			opts.ResolveProvider = &enabled
-		}
-		caps.InlayHintProvider = opts
-	}
-
-	if _, ok := handler.(InlineValueHandler); ok {
-		caps.InlineValueProvider = &enabled
-	}
-
-	if _, ok := handler.(DocumentDiagnosticHandler); ok {
-		opts := &lsp.DiagnosticOptions{}
-		if _, ok := handler.(WorkspaceDiagnosticHandler); ok {
-			opts.WorkspaceDiagnostics = true
-		}
-		caps.DiagnosticProvider = opts
-	}
-
-	if implementsEither[WorkspaceSymbolHandler, WorkspaceSymbolsHandler](handler) {
-		opts := &lsp.WorkspaceSymbolOptions{}
-		if _, ok := handler.(WorkspaceSymbolResolveHandler); ok {
-			opts.ResolveProvider = &enabled
-		}
-		caps.WorkspaceSymbolProvider = opts
-	}
-
-	if _, ok := handler.(ExecuteCommandHandler); ok {
-		caps.ExecuteCommandProvider = &lsp.ExecuteCommandOptions{}
+	caps := lsp.ServerCapabilities{
+		TextDocumentSync: ifImplements[TextDocumentSyncHandler](handler, textDocumentSyncOptions(handler)),
+		CompletionProvider: ifImplements[CompletionHandler](handler, &lsp.CompletionOptions{
+			ResolveProvider: ifImplements[CompletionResolveHandler](handler, &enabled),
+		}),
+		HoverProvider:             ifImplements[HoverHandler](handler, &enabled),
+		SignatureHelpProvider:     ifImplements[SignatureHelpHandler](handler, &lsp.SignatureHelpOptions{}),
+		DeclarationProvider:       ifEither[DeclarationHandler, DeclarationLinkHandler](handler, &enabled),
+		DefinitionProvider:        ifEither[DefinitionHandler, DefinitionLinkHandler](handler, &enabled),
+		TypeDefinitionProvider:    ifEither[TypeDefinitionHandler, TypeDefinitionLinkHandler](handler, &enabled),
+		ImplementationProvider:    ifEither[ImplementationHandler, ImplementationLinkHandler](handler, &enabled),
+		ReferencesProvider:        ifImplements[ReferencesHandler](handler, &enabled),
+		DocumentHighlightProvider: ifImplements[DocumentHighlightHandler](handler, &enabled),
+		DocumentSymbolProvider:    ifImplements[DocumentSymbolHandler](handler, &lsp.DocumentSymbolOptions{}),
+		CodeActionProvider: ifImplements[CodeActionHandler](handler, &lsp.CodeActionOptions{
+			ResolveProvider: ifImplements[CodeActionResolveHandler](handler, &enabled),
+		}),
+		CodeLensProvider: ifImplements[CodeLensHandler](handler, &lsp.CodeLensOptions{
+			ResolveProvider: ifImplements[CodeLensResolveHandler](handler, &enabled),
+		}),
+		DocumentLinkProvider: ifImplements[DocumentLinkHandler](handler, &lsp.DocumentLinkOptions{
+			ResolveProvider: ifImplements[DocumentLinkResolveHandler](handler, &enabled),
+		}),
+		ColorProvider:                   ifImplements[DocumentColorHandler](handler, &enabled),
+		DocumentFormattingProvider:      ifImplements[DocumentFormattingHandler](handler, &enabled),
+		DocumentRangeFormattingProvider: ifImplements[DocumentRangeFormattingHandler](handler, &enabled),
+		RenameProvider: ifImplements[RenameHandler](handler, &lsp.RenameOptions{
+			PrepareProvider: ifImplements[PrepareRenameHandler](handler, &enabled),
+		}),
+		FoldingRangeProvider:       ifImplements[FoldingRangeHandler](handler, &enabled),
+		SelectionRangeProvider:     ifImplements[SelectionRangeHandler](handler, &enabled),
+		LinkedEditingRangeProvider: ifImplements[LinkedEditingRangeHandler](handler, &enabled),
+		CallHierarchyProvider:      ifImplements[CallHierarchyHandler](handler, &enabled),
+		MonikerProvider:            ifImplements[MonikerHandler](handler, &enabled),
+		TypeHierarchyProvider:      ifImplements[TypeHierarchyHandler](handler, &enabled),
+		InlayHintProvider: ifImplements[InlayHintHandler](handler, &lsp.InlayHintOptions{
+			ResolveProvider: ifImplements[InlayHintResolveHandler](handler, &enabled),
+		}),
+		InlineValueProvider: ifImplements[InlineValueHandler](handler, &enabled),
+		DiagnosticProvider: ifImplements[DocumentDiagnosticHandler](handler, &lsp.DiagnosticOptions{
+			WorkspaceDiagnostics: implements[WorkspaceDiagnosticHandler](handler),
+		}),
+		WorkspaceSymbolProvider: ifEither[WorkspaceSymbolHandler, WorkspaceSymbolsHandler](handler, &lsp.WorkspaceSymbolOptions{
+			ResolveProvider: ifImplements[WorkspaceSymbolResolveHandler](handler, &enabled),
+		}),
+		ExecuteCommandProvider: ifImplements[ExecuteCommandHandler](handler, &lsp.ExecuteCommandOptions{}),
+		Workspace:              workspaceCapabilities(handler),
 	}
 
 	if hasSemanticTokensHandler(handler) {
 		caps.SemanticTokensProvider = buildSemanticTokensOptions(handler, nil)
 	}
 
-	// Workspace file operations
-	allFiles := fileOperationRegistrationOptions(nil)
-	fileOps := &lsp.FileOperationOptions{}
-	hasFileOps := false
-	if _, ok := handler.(WillCreateFilesHandler); ok {
-		fileOps.WillCreate = &allFiles
-		hasFileOps = true
-	}
-	if _, ok := handler.(WillRenameFilesHandler); ok {
-		fileOps.WillRename = &allFiles
-		hasFileOps = true
-	}
-	if _, ok := handler.(WillDeleteFilesHandler); ok {
-		fileOps.WillDelete = &allFiles
-		hasFileOps = true
-	}
-	if _, ok := handler.(DidCreateFilesHandler); ok {
-		fileOps.DidCreate = &allFiles
-		hasFileOps = true
-	}
-	if _, ok := handler.(DidRenameFilesHandler); ok {
-		fileOps.DidRename = &allFiles
-		hasFileOps = true
-	}
-	if _, ok := handler.(DidDeleteFilesHandler); ok {
-		fileOps.DidDelete = &allFiles
-		hasFileOps = true
-	}
-	if hasFileOps {
-		workspace(&caps).FileOperations = fileOps
-	}
+	return caps
+}
 
-	if _, ok := handler.(WorkspaceFoldersHandler); ok {
-		workspace(&caps).WorkspaceFolders = &lsp.WorkspaceFoldersServerCapabilities{
+// workspaceCapabilities returns nil when the handler supports none of them.
+func workspaceCapabilities(handler any) *lsp.ServerWorkspaceCapabilities {
+	caps := lsp.ServerWorkspaceCapabilities{
+		FileOperations: fileOperationCapabilities(handler),
+		WorkspaceFolders: ifImplements[WorkspaceFoldersHandler](handler, &lsp.WorkspaceFoldersServerCapabilities{
 			Supported:           &enabled,
 			ChangeNotifications: &enabled,
-		}
+		}),
 	}
+	if caps == (lsp.ServerWorkspaceCapabilities{}) {
+		return nil
+	}
+	return &caps
+}
 
-	return caps
+// fileOperationCapabilities returns nil when the handler supports none of them.
+func fileOperationCapabilities(handler any) *lsp.FileOperationOptions {
+	allFiles := fileOperationRegistrationOptions(nil)
+	ops := lsp.FileOperationOptions{
+		WillCreate: ifImplements[WillCreateFilesHandler](handler, &allFiles),
+		WillRename: ifImplements[WillRenameFilesHandler](handler, &allFiles),
+		WillDelete: ifImplements[WillDeleteFilesHandler](handler, &allFiles),
+		DidCreate:  ifImplements[DidCreateFilesHandler](handler, &allFiles),
+		DidRename:  ifImplements[DidRenameFilesHandler](handler, &allFiles),
+		DidDelete:  ifImplements[DidDeleteFilesHandler](handler, &allFiles),
+	}
+	if ops == (lsp.FileOperationOptions{}) {
+		return nil
+	}
+	return &ops
 }
 
 // textDocumentSyncOptions advertises incremental open/close sync plus any
@@ -220,21 +112,25 @@ func textDocumentSyncOptions(handler any) *lsp.TextDocumentSyncOptions {
 	return opts
 }
 
-// implementsEither reports whether handler implements A or B.
-func implementsEither[A any, B any](handler any) bool {
-	if _, ok := handler.(A); ok {
-		return true
-	}
-	_, ok := handler.(B)
+func implements[H any](handler any) bool {
+	_, ok := handler.(H)
 	return ok
 }
 
-// workspace returns caps.Workspace, allocating it on first use.
-func workspace(caps *lsp.ServerCapabilities) *lsp.ServerWorkspaceCapabilities {
-	if caps.Workspace == nil {
-		caps.Workspace = &lsp.ServerWorkspaceCapabilities{}
+// ifImplements returns v when handler implements H, and nil otherwise.
+func ifImplements[H, T any](handler any, v *T) *T {
+	if implements[H](handler) {
+		return v
 	}
-	return caps.Workspace
+	return nil
+}
+
+// ifEither returns v when handler implements A or B, and nil otherwise.
+func ifEither[A, B, T any](handler any, v *T) *T {
+	if implements[A](handler) || implements[B](handler) {
+		return v
+	}
+	return nil
 }
 
 func applyCapabilityOptions(caps *lsp.ServerCapabilities, handler any, opts CapabilityOptions) {
@@ -242,25 +138,13 @@ func applyCapabilityOptions(caps *lsp.ServerCapabilities, handler any, opts Capa
 		caps.PositionEncoding = opts.PositionEncoding
 	}
 
-	if caps.CompletionProvider != nil && opts.Completion != nil {
-		completion := *opts.Completion
-		if _, ok := handler.(CompletionResolveHandler); ok {
-			completion.ResolveProvider = &enabled
-		}
-		caps.CompletionProvider = &completion
-	}
+	applyCompletionOptions(caps, handler, opts.Completion)
+	applyCodeActionOptions(caps, handler, opts.CodeAction)
+	applyFileOperationFilters(caps, opts.FileOperationFilters)
 
 	if caps.SignatureHelpProvider != nil && opts.SignatureHelp != nil {
 		signatureHelp := *opts.SignatureHelp
 		caps.SignatureHelpProvider = &signatureHelp
-	}
-
-	if caps.CodeActionProvider != nil && opts.CodeAction != nil {
-		codeAction := *opts.CodeAction
-		if _, ok := handler.(CodeActionResolveHandler); ok {
-			codeAction.ResolveProvider = &enabled
-		}
-		caps.CodeActionProvider = &codeAction
 	}
 
 	if caps.ExecuteCommandProvider != nil && opts.ExecuteCommand != nil {
@@ -273,30 +157,50 @@ func applyCapabilityOptions(caps *lsp.ServerCapabilities, handler any, opts Capa
 	}
 
 	if opts.OnTypeFormatting != nil {
-		if _, ok := handler.(DocumentOnTypeFormattingHandler); ok {
-			onType := *opts.OnTypeFormatting
-			caps.DocumentOnTypeFormattingProvider = &onType
-		}
+		onType := *opts.OnTypeFormatting
+		caps.DocumentOnTypeFormattingProvider = ifImplements[DocumentOnTypeFormattingHandler](handler, &onType)
 	}
 
 	if opts.NotebookSync != nil {
-		if _, ok := handler.(NotebookDocumentSyncHandler); ok {
-			notebook := *opts.NotebookSync
-			caps.NotebookDocumentSync = &notebook
-		}
+		notebook := *opts.NotebookSync
+		caps.NotebookDocumentSync = ifImplements[NotebookDocumentSyncHandler](handler, &notebook)
 	}
+}
 
-	if len(opts.FileOperationFilters) > 0 && caps.Workspace != nil && caps.Workspace.FileOperations != nil {
-		reg := fileOperationRegistrationOptions(opts.FileOperationFilters)
-		fileOps := caps.Workspace.FileOperations
-		if fileOps.WillCreate != nil {
-			fileOps.WillCreate = &reg
-		}
-		if fileOps.WillRename != nil {
-			fileOps.WillRename = &reg
-		}
-		if fileOps.WillDelete != nil {
-			fileOps.WillDelete = &reg
+func applyCompletionOptions(caps *lsp.ServerCapabilities, handler any, opts *lsp.CompletionOptions) {
+	if caps.CompletionProvider == nil || opts == nil {
+		return
+	}
+	completion := *opts
+	if implements[CompletionResolveHandler](handler) {
+		completion.ResolveProvider = &enabled
+	}
+	caps.CompletionProvider = &completion
+}
+
+func applyCodeActionOptions(caps *lsp.ServerCapabilities, handler any, opts *lsp.CodeActionOptions) {
+	if caps.CodeActionProvider == nil || opts == nil {
+		return
+	}
+	codeAction := *opts
+	if implements[CodeActionResolveHandler](handler) {
+		codeAction.ResolveProvider = &enabled
+	}
+	caps.CodeActionProvider = &codeAction
+}
+
+func applyFileOperationFilters(caps *lsp.ServerCapabilities, filters []lsp.FileOperationFilter) {
+	if len(filters) == 0 || caps.Workspace == nil || caps.Workspace.FileOperations == nil {
+		return
+	}
+	reg := fileOperationRegistrationOptions(filters)
+	fileOps := caps.Workspace.FileOperations
+	for _, op := range []**lsp.FileOperationRegistrationOptions{
+		&fileOps.WillCreate, &fileOps.WillRename, &fileOps.WillDelete,
+		&fileOps.DidCreate, &fileOps.DidRename, &fileOps.DidDelete,
+	} {
+		if *op != nil {
+			*op = &reg
 		}
 	}
 }

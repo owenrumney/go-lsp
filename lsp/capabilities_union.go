@@ -60,8 +60,12 @@ func (c *ServerCapabilities) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func isNull(raw json.RawMessage) bool {
+	return len(raw) == 0 || string(raw) == "null"
+}
+
 func providerBool(raw json.RawMessage) *bool {
-	if len(raw) == 0 || string(raw) == "null" {
+	if isNull(raw) {
 		return nil
 	}
 
@@ -77,26 +81,10 @@ func providerBool(raw json.RawMessage) *bool {
 	return &provided
 }
 
-// semanticTokensRangeFromJSON reads `range?: boolean | {}`. The object form is
-// empty, so presence means supported.
-func semanticTokensRangeFromJSON(raw json.RawMessage) *bool {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-
-	var b bool
-	if err := json.Unmarshal(raw, &b); err == nil {
-		return &b
-	}
-
-	supported := true
-	return &supported
-}
-
 // semanticTokensFullFromJSON reads `full?: boolean | {delta?: boolean}`.
 // false yields nil, so unsupported reads the same as absent.
 func semanticTokensFullFromJSON(raw json.RawMessage) (*SemanticTokensFull, error) {
-	if len(raw) == 0 || string(raw) == "null" {
+	if isNull(raw) {
 		return nil, nil
 	}
 
@@ -113,4 +101,24 @@ func semanticTokensFullFromJSON(raw json.RawMessage) (*SemanticTokensFull, error
 		return nil, err
 	}
 	return &full, nil
+}
+
+// decodeBoolOr reads `boolean | options`. disabled must point into opts; it
+// records a literal false.
+func decodeBoolOr[T any](data []byte, opts *T, disabled *bool) error {
+	var b bool
+	if err := json.Unmarshal(data, &b); err == nil {
+		var zero T
+		*opts = zero
+		*disabled = !b
+		return nil
+	}
+	return json.Unmarshal(data, opts)
+}
+
+func encodeFalseOr[T any](opts T, disabled bool) ([]byte, error) {
+	if disabled {
+		return []byte("false"), nil
+	}
+	return json.Marshal(opts)
 }

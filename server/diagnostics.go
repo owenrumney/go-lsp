@@ -127,10 +127,12 @@ func (e *diagnosticsEngine) run(ctx context.Context, uri lsp.DocumentURI, state 
 	if diags == nil {
 		diags = []lsp.Diagnostic{}
 	}
-	version := doc.Version()
+	e.publishIfCurrent(ctx, uri, state, doc.Version(), diags)
+}
 
-	// Publish under mu so a concurrent closed() cannot clear diagnostics
-	// between these checks and the notification.
+// publishIfCurrent publishes under mu so a concurrent closed() cannot clear
+// diagnostics between the staleness checks and the notification.
+func (e *diagnosticsEngine) publishIfCurrent(ctx context.Context, uri lsp.DocumentURI, state *docState, version int, diags []lsp.Diagnostic) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stopped || ctx.Err() != nil || e.docs[uri] != state {

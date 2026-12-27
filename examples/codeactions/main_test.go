@@ -7,11 +7,14 @@ import (
 
 	"github.com/owenrumney/go-lsp/document"
 	"github.com/owenrumney/go-lsp/lsp"
+	"github.com/owenrumney/go-lsp/server"
 	"github.com/owenrumney/go-lsp/servertest"
 )
 
 func TestCodeActionsExample(t *testing.T) {
-	h := servertest.New(t, &handler{docs: document.NewStore()})
+	store := document.NewStore()
+	h := servertest.New(t, &handler{docs: store},
+		servertest.WithServerOptions(server.WithDocumentStore(store)))
 	uri := lsp.DocumentURI("file:///test.txt")
 
 	if err := h.DidOpen(uri, "plaintext", "trim me   \nclean"); err != nil {

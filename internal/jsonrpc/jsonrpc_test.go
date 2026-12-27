@@ -82,17 +82,10 @@ func TestDecodeMessage(t *testing.T) {
 	}
 }
 
-type nopCloser struct {
-	io.Reader
-	io.Writer
-}
-
-func (nopCloser) Close() error { return nil }
-
 func TestConn_ReadWriteMessage(t *testing.T) {
 	// Write a framed message to a buffer
 	var buf bytes.Buffer
-	conn := NewConn(nopCloser{Reader: &buf, Writer: &buf}, NewDispatcher())
+	conn := NewConn(pipeRWC{Reader: &buf, Writer: &buf}, NewDispatcher())
 
 	req := &Request{
 		JSONRPC: Version,
@@ -106,7 +99,7 @@ func TestConn_ReadWriteMessage(t *testing.T) {
 	}
 
 	// Now read it back using a new conn on the same buffer
-	conn2 := NewConn(nopCloser{Reader: &buf, Writer: io.Discard}, NewDispatcher())
+	conn2 := NewConn(pipeRWC{Reader: &buf, Writer: io.Discard}, NewDispatcher())
 	msg, err := conn2.ReadMessage()
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +171,7 @@ func TestConn_HandleRequest_PanicRecovery(t *testing.T) {
 	requestBody := `{"jsonrpc":"2.0","id":1,"method":"boom","params":{}}`
 	framedRequest := fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(requestBody), requestBody)
 
-	conn := NewConn(nopCloser{
+	conn := NewConn(pipeRWC{
 		Reader: bytes.NewReader([]byte(framedRequest)),
 		Writer: &responseBuf,
 	}, d)
@@ -193,7 +186,7 @@ func TestConn_HandleRequest_PanicRecovery(t *testing.T) {
 	conn.handleRequest(t.Context(), req)
 
 	// Read the response that was written back.
-	respConn := NewConn(nopCloser{Reader: &responseBuf, Writer: io.Discard}, NewDispatcher())
+	respConn := NewConn(pipeRWC{Reader: &responseBuf, Writer: io.Discard}, NewDispatcher())
 	respMsg, err := respConn.ReadMessage()
 	if err != nil {
 		t.Fatalf("failed to read response after panic recovery: %v", err)
@@ -220,7 +213,7 @@ func TestConn_HandleNotification_PanicRecovery(t *testing.T) {
 		panic("notification blew up")
 	})
 
-	conn := NewConn(nopCloser{
+	conn := NewConn(pipeRWC{
 		Reader: bytes.NewReader(nil),
 		Writer: io.Discard,
 	}, d)
@@ -252,5 +245,25 @@ func TestDecodeMessageInvalidForms(t *testing.T) {
 				t.Fatalf("error = %v, want ErrInvalidMessage", err)
 			}
 		})
+	}
+}
+
+func TestDispatcherKeepsWrappedErrorCode(t *testing.T) {
+	bare := NewError(CodeInvalidParams, "bad range")
+	wrapped := fmt.Errorf("middleware: %w", bare)
+
+	for _, tt := range []struct {
+		err  error
+		want string
+	}{
+		{bare, "bad range"},
+		{wrapped, wrapped.Error()},
+	} {
+		d := NewDispatcher()
+		d.RegisterMethod("m", func(context.Context, json.RawMessage) (any, error) { return nil, tt.err })
+		resp := d.HandleRequest(context.Background(), &Request{ID: IntID(1), Method: "m"})
+		if resp.Error == nil || resp.Error.Code != CodeInvalidParams || resp.Error.Message != tt.want {
+			t.Errorf("error = %+v, want code %d message %q", resp.Error, CodeInvalidParams, tt.want)
+		}
 	}
 }

@@ -64,51 +64,64 @@ func FuzzInvalidPositions(f *testing.F) {
 		}
 
 		doc := newDocument(lsp.TextDocumentItem{Text: text})
-		invalid := []lsp.Position{
+		assertRejected(t, doc, []lsp.Position{
 			{Line: -1, Character: 0},
 			{Line: 0, Character: -1},
 			{Line: len(strings.Split(text, "\n")), Character: 0},
-		}
+		})
+		assertClamped(t, doc, text)
+		assertNoSplitRunes(t, doc, text)
+	})
+}
 
-		for _, pos := range invalid {
-			if _, err := doc.OffsetAt(pos); !errors.Is(err, ErrInvalidPosition) {
-				t.Fatalf("OffsetAt(%+v) error = %v, want ErrInvalidPosition for %q", pos, err, text)
-			}
+func assertRejected(t *testing.T, doc *Document, positions []lsp.Position) {
+	t.Helper()
+	for _, pos := range positions {
+		if _, err := doc.OffsetAt(pos); !errors.Is(err, ErrInvalidPosition) {
+			t.Fatalf("OffsetAt(%+v) error = %v, want ErrInvalidPosition for %q", pos, err, doc.Text())
 		}
+	}
+}
 
-		lineStart := 0
-		lines := strings.Split(text, "\n")
-		for line, lineText := range lines {
-			pos := lsp.Position{Line: line, Character: utf16Len(lineText) + 1}
+// assertClamped checks that a character past the end of a line maps to the line end.
+func assertClamped(t *testing.T, doc *Document, text string) {
+	t.Helper()
+	lineStart := 0
+	lines := strings.Split(text, "\n")
+	for line, lineText := range lines {
+		pos := lsp.Position{Line: line, Character: utf16Len(lineText) + 1}
+		offset, err := doc.OffsetAt(pos)
+		if err != nil {
+			t.Fatalf("OffsetAt(%+v) returned error for %q: %v", pos, text, err)
+		}
+		// A trailing \r is stripped only when it terminates a \n line;
+		// on the last line it is content.
+		visible := lineText
+		if line < len(lines)-1 {
+			visible = strings.TrimSuffix(lineText, "\r")
+		}
+		want := lineStart + len(visible)
+		if offset != want {
+			t.Fatalf("OffsetAt(%+v) = %d, want clamped %d for %q", pos, offset, want, text)
+		}
+		lineStart += len(lineText) + 1
+	}
+}
+
+func assertNoSplitRunes(t *testing.T, doc *Document, text string) {
+	t.Helper()
+	for line, lineText := range strings.Split(text, "\n") {
+		for character := range invalidUTF16Characters(lineText) {
+			pos := lsp.Position{Line: line, Character: character}
 			offset, err := doc.OffsetAt(pos)
 			if err != nil {
 				t.Fatalf("OffsetAt(%+v) returned error for %q: %v", pos, text, err)
 			}
-			// A trailing \r is stripped only when it terminates a \n line;
-			// on the last line it is content.
-			visible := lineText
-			if line < len(lines)-1 {
-				visible = strings.TrimSuffix(lineText, "\r")
+			if !utf8.ValidString(text[:offset]) {
+				t.Fatalf("OffsetAt(%+v) = %d splits a UTF-8 sequence in %q", pos, offset, text)
 			}
-			want := lineStart + len(visible)
-			if offset != want {
-				t.Fatalf("OffsetAt(%+v) = %d, want clamped %d for %q", pos, offset, want, text)
-			}
-
-			for character := range invalidUTF16Characters(lineText) {
-				pos := lsp.Position{Line: line, Character: character}
-				offset, err := doc.OffsetAt(pos)
-				if err != nil {
-					t.Fatalf("OffsetAt(%+v) returned error for %q: %v", pos, text, err)
-				}
-				if !utf8.ValidString(text[:offset]) {
-					t.Fatalf("OffsetAt(%+v) = %d splits a UTF-8 sequence in %q", pos, offset, text)
-				}
-			}
-
-			lineStart += len(lineText) + 1
 		}
-	})
+	}
 }
 
 func FuzzApplyIncrementalEdit(f *testing.F) {

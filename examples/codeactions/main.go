@@ -33,21 +33,6 @@ func (h *handler) SetClient(client *server.Client) {
 	h.client = client
 }
 
-func (h *handler) DidOpen(_ context.Context, params *lsp.DidOpenTextDocumentParams) error {
-	_, err := h.docs.Open(params)
-	return err
-}
-
-func (h *handler) DidChange(_ context.Context, params *lsp.DidChangeTextDocumentParams) error {
-	_, err := h.docs.Change(params)
-	return err
-}
-
-func (h *handler) DidClose(_ context.Context, params *lsp.DidCloseTextDocumentParams) error {
-	h.docs.Close(params)
-	return nil
-}
-
 func (h *handler) DidSave(ctx context.Context, params *lsp.DidSaveTextDocumentParams) error {
 	text, _ := h.docs.Text(params.TextDocument.URI)
 	diags := findTrailingWhitespace(text)
@@ -109,7 +94,7 @@ func findTrailingWhitespace(text string) []lsp.Diagnostic {
 
 func main() {
 	h := &handler{docs: document.NewStore()}
-	srv := server.NewServer(h)
+	srv := server.NewServer(h, server.WithDocumentStore(h.docs))
 	if err := srv.Run(context.Background(), server.RunStdio()); err != nil {
 		log.Fatal(err)
 	}

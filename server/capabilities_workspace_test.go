@@ -67,3 +67,41 @@ func TestOnTypeFormattingCapabilityRequiresOptions(t *testing.T) {
 		t.Fatal("expected no onTypeFormatting capability without handler")
 	}
 }
+
+type didFileOperationsHandler struct {
+	mockHandler
+}
+
+func (h *didFileOperationsHandler) DidCreateFiles(_ context.Context, _ *lsp.CreateFilesParams) error {
+	return nil
+}
+
+func (h *didFileOperationsHandler) DidRenameFiles(_ context.Context, _ *lsp.RenameFilesParams) error {
+	return nil
+}
+
+func (h *didFileOperationsHandler) DidDeleteFiles(_ context.Context, _ *lsp.DeleteFilesParams) error {
+	return nil
+}
+
+func TestFileOperationFiltersApplyToDidOperations(t *testing.T) {
+	h := &didFileOperationsHandler{}
+	caps := buildCapabilities(h)
+	applyCapabilityOptions(&caps, h, CapabilityOptions{
+		FileOperationFilters: []lsp.FileOperationFilter{{Pattern: lsp.FileOperationPattern{Glob: "**/*.test"}}},
+	})
+
+	ops := caps.Workspace.FileOperations
+	for name, op := range map[string]*lsp.FileOperationRegistrationOptions{
+		"didCreate": ops.DidCreate,
+		"didRename": ops.DidRename,
+		"didDelete": ops.DidDelete,
+	} {
+		if op == nil || len(op.Filters) != 1 || op.Filters[0].Pattern.Glob != "**/*.test" {
+			t.Errorf("%s = %+v, want the configured filter", name, op)
+		}
+	}
+	if ops.WillCreate != nil {
+		t.Error("willCreate advertised without a handler")
+	}
+}

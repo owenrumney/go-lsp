@@ -208,3 +208,13 @@ func TestPositionAtBetweenCRLFMapsToVisibleEnd(t *testing.T) {
 		t.Fatalf("PositionAt(4) = %+v, want {0 3}", pos)
 	}
 }
+
+func TestApplyInvalidPositionKeepsBothErrors(t *testing.T) {
+	doc := newDocument(lsp.TextDocumentItem{Text: "hello"})
+	err := doc.ApplyChange(lsp.TextDocumentContentChangeEvent{
+		Range: &lsp.Range{Start: lsp.Position{Line: 9}, End: lsp.Position{Line: 9}},
+	}, 1)
+	if !errors.Is(err, ErrInvalidRange) || !errors.Is(err, ErrInvalidPosition) {
+		t.Fatalf("err = %v, want ErrInvalidRange and ErrInvalidPosition", err)
+	}
+}

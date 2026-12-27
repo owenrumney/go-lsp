@@ -2,11 +2,10 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"io"
+	"slices"
 	"testing"
 
-	"github.com/owenrumney/go-lsp/internal/jsonrpc"
 	"github.com/owenrumney/go-lsp/lsp"
 )
 
@@ -113,7 +112,7 @@ func TestApplyCapabilityOptions(t *testing.T) {
 	caps := buildCapabilities(h)
 	folder := lsp.FileOperationPatternKindFolder
 	applyCapabilityOptions(&caps, h, CapabilityOptions{
-		PositionEncoding: ptr(lsp.PositionEncodingUTF8),
+		PositionEncoding: new(lsp.PositionEncodingUTF8),
 		Completion: &lsp.CompletionOptions{
 			TriggerCharacters: []string{"."},
 		},
@@ -142,44 +141,53 @@ func TestApplyCapabilityOptions(t *testing.T) {
 		},
 	})
 
-	if got := caps.CompletionProvider.TriggerCharacters; len(got) != 1 || got[0] != "." {
-		t.Fatalf("completion triggers = %v", got)
-	}
-	if caps.PositionEncoding == nil || *caps.PositionEncoding != lsp.PositionEncodingUTF8 {
-		t.Fatalf("position encoding = %v", caps.PositionEncoding)
-	}
-	if caps.CompletionProvider.ResolveProvider == nil || !*caps.CompletionProvider.ResolveProvider {
-		t.Fatal("expected completion resolve provider")
-	}
-	if got := caps.SignatureHelpProvider.TriggerCharacters; len(got) != 1 || got[0] != "(" {
-		t.Fatalf("signature triggers = %v", got)
-	}
-	if got := caps.CodeActionProvider.CodeActionKinds; len(got) != 1 || got[0] != lsp.CodeActionQuickFix {
-		t.Fatalf("code action kinds = %v", got)
-	}
-	if caps.CodeActionProvider.ResolveProvider == nil || !*caps.CodeActionProvider.ResolveProvider {
-		t.Fatal("expected code action resolve provider")
-	}
-	if got := caps.ExecuteCommandProvider.Commands; len(got) != 1 || got[0] != "test.generateDebugBundle" {
-		t.Fatalf("commands = %v", got)
-	}
-	if got := caps.SemanticTokensProvider.Legend.TokenTypes; len(got) != 2 || got[0] != "type" {
-		t.Fatalf("semantic token legend = %v", got)
-	}
-	if caps.SemanticTokensProvider.Full == nil || caps.SemanticTokensProvider.Full.Delta == nil || !*caps.SemanticTokensProvider.Full.Delta {
-		t.Fatal("expected semantic full delta support")
-	}
-	if caps.SemanticTokensProvider.Range == nil || !*caps.SemanticTokensProvider.Range {
-		t.Fatal("expected semantic range support")
-	}
-	filters := caps.Workspace.FileOperations.WillCreate.Filters
-	if len(filters) != 1 || filters[0].Pattern.Glob != "**/*.test" || filters[0].Pattern.Matches == nil || *filters[0].Pattern.Matches != folder {
-		t.Fatalf("file operation filters = %#v", filters)
+	t.Run("position encoding", func(t *testing.T) {
+		if caps.PositionEncoding == nil || *caps.PositionEncoding != lsp.PositionEncodingUTF8 {
+			t.Fatalf("position encoding = %v", caps.PositionEncoding)
+		}
+	})
+	t.Run("completion", func(t *testing.T) {
+		assertItems(t, caps.CompletionProvider.TriggerCharacters, ".")
+		assertEnabled(t, caps.CompletionProvider.ResolveProvider)
+	})
+	t.Run("signature help", func(t *testing.T) {
+		assertItems(t, caps.SignatureHelpProvider.TriggerCharacters, "(")
+	})
+	t.Run("code action", func(t *testing.T) {
+		assertItems(t, caps.CodeActionProvider.CodeActionKinds, lsp.CodeActionQuickFix)
+		assertEnabled(t, caps.CodeActionProvider.ResolveProvider)
+	})
+	t.Run("execute command", func(t *testing.T) {
+		assertItems(t, caps.ExecuteCommandProvider.Commands, "test.generateDebugBundle")
+	})
+	t.Run("semantic tokens", func(t *testing.T) {
+		assertItems(t, caps.SemanticTokensProvider.Legend.TokenTypes, "type", "function")
+		if caps.SemanticTokensProvider.Full == nil {
+			t.Fatal("expected semantic full support")
+		}
+		assertEnabled(t, caps.SemanticTokensProvider.Full.Delta)
+		assertEnabled(t, caps.SemanticTokensProvider.Range)
+	})
+	t.Run("file operation filters", func(t *testing.T) {
+		filters := caps.Workspace.FileOperations.WillCreate.Filters
+		if len(filters) != 1 || filters[0].Pattern.Glob != "**/*.test" || filters[0].Pattern.Matches == nil || *filters[0].Pattern.Matches != folder {
+			t.Fatalf("file operation filters = %#v", filters)
+		}
+	})
+}
+
+func assertItems[T comparable](t *testing.T, got []T, want ...T) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
-func ptr[T any](v T) *T {
-	return &v
+func assertEnabled(t *testing.T, got *bool) {
+	t.Helper()
+	if got == nil || !*got {
+		t.Fatal("expected the capability to be enabled")
+	}
 }
 
 func TestCapabilityOptionsDoNotAdvertiseMissingHandlers(t *testing.T) {
@@ -237,53 +245,11 @@ type pipeRWC struct {
 func (pipeRWC) Close() error { return nil }
 
 func TestServerInitializeHandshake(t *testing.T) {
-	// Create a pipe pair: client writes to serverIn, reads from serverOut.
-	clientReader, serverWriter := io.Pipe()
-	serverReader, clientWriter := io.Pipe()
-
 	h := &mockHandler{}
-	s := NewServer(h)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- s.Run(ctx, pipeRWC{Reader: serverReader, Writer: serverWriter})
-	}()
-
-	// Send initialize request from "client" side.
-	clientConn := jsonrpc.NewConn(pipeRWC{Reader: clientReader, Writer: clientWriter}, jsonrpc.NewDispatcher())
-
-	initParams := lsp.InitializeParams{
-		Capabilities: lsp.ClientCapabilities{},
-	}
-	req, err := jsonrpc.NewRequest(jsonrpc.IntID(1), "initialize", initParams)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := clientConn.WriteMessage(req); err != nil {
-		t.Fatal(err)
-	}
-
-	// Read the response.
-	msg, err := clientConn.ReadMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	resp, ok := msg.(*jsonrpc.Response)
-	if !ok {
-		t.Fatalf("expected Response, got %T", msg)
-	}
-	if resp.Error != nil {
-		t.Fatalf("initialize failed: %s", resp.Error.Message)
-	}
+	c := startLifecycleServer(t, h)
 
 	var result lsp.InitializeResult
-	if err := json.Unmarshal(resp.Result, &result); err != nil {
-		t.Fatal(err)
-	}
+	c.callInto(1, "initialize", &lsp.InitializeParams{}, &result)
 
 	if result.ServerInfo == nil || result.ServerInfo.Name != "test-server" {
 		t.Error("expected server info to be set")
@@ -294,45 +260,17 @@ func TestServerInitializeHandshake(t *testing.T) {
 	if result.Capabilities.TextDocumentSync == nil {
 		t.Error("expected TextDocumentSync capability")
 	}
-
 	if !h.initialized {
 		t.Error("handler was not initialized")
 	}
 
-	// Send textDocument/hover request.
-	hoverParams := lsp.HoverParams{
+	var hover lsp.Hover
+	c.callInto(2, "textDocument/hover", &lsp.HoverParams{
 		TextDocumentPositionParams: lsp.TextDocumentPositionParams{
 			TextDocument: lsp.TextDocumentIdentifier{URI: "file:///test.go"},
-			Position:     lsp.Position{Line: 0, Character: 0},
 		},
-	}
-	hoverReq, err := jsonrpc.NewRequest(jsonrpc.IntID(2), "textDocument/hover", hoverParams)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := clientConn.WriteMessage(hoverReq); err != nil {
-		t.Fatal(err)
-	}
-
-	msg, err = clientConn.ReadMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	hoverResp, ok := msg.(*jsonrpc.Response)
-	if !ok {
-		t.Fatalf("expected Response, got %T", msg)
-	}
-	if hoverResp.Error != nil {
-		t.Fatalf("hover failed: %s", hoverResp.Error.Message)
-	}
-
-	var hover lsp.Hover
-	if err := json.Unmarshal(hoverResp.Result, &hover); err != nil {
-		t.Fatal(err)
-	}
+	}, &hover)
 	if hover.Contents.Value() != "Hello from hover" {
 		t.Errorf("hover contents = %q, want %q", hover.Contents.Value(), "Hello from hover")
 	}
-
-	cancel()
 }

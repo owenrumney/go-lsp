@@ -48,84 +48,23 @@ var validFeatures = map[string]bool{
 var validName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 
 func main() {
-	name := flag.String("name", "", "server name")
-	module := flag.String("module", "", "Go module path")
-	langID := flag.String("lang", "", "language ID")
-	features := flag.String("features", "", "comma-separated features (hover,completion,diagnostics,definition,references,formatting,codeactions,symbols)")
-	flag.Parse()
+	data := readOptions()
 
-	reader := bufio.NewReader(os.Stdin)
-
-	if *name == "" {
-		*name = prompt(reader, "Server name")
-	}
-	if *name == "" {
-		fatal("server name is required")
-	}
-	if !validName.MatchString(*name) {
-		fatal("invalid server name %q: up to 64 lowercase letters, digits, '-' or '_', starting with a letter", *name)
-	}
-
-	if *module == "" {
-		*module = prompt(reader, fmt.Sprintf("Module path [github.com/user/%s-lsp]", *name))
-		if *module == "" {
-			*module = fmt.Sprintf("github.com/user/%s-lsp", *name)
-		}
-	}
-
-	if *langID == "" {
-		*langID = prompt(reader, "Language ID [plaintext]")
-		if *langID == "" {
-			*langID = "plaintext"
-		}
-	}
-
-	if *features == "" {
-		*features = prompt(reader, "Features (comma-separated) [hover,completion,diagnostics]")
-		if *features == "" {
-			*features = "hover,completion,diagnostics"
-		}
-	}
-
-	featureList := parseFeatures(*features)
-	for _, f := range featureList {
-		if !validFeatures[f] {
-			fatal("unknown feature: %s\nvalid features: hover, completion, diagnostics, definition, references, formatting, codeactions, symbols", f)
-		}
-	}
-
-	data := templateData{
-		Name:     *name,
-		Module:   *module,
-		LangID:   *langID,
-		Features: featureList,
-	}
-
-	outDir := *name + "-lsp"
+	outDir := data.Name + "-lsp"
 	if _, err := os.Stat(outDir); err == nil {
 		fatal("%s already exists; remove it or choose another name", outDir)
 	}
 	if err := generate(outDir, data); err != nil {
 		fatal("generation failed: %v", err)
 	}
-
-	if _, err := exec.LookPath("go"); err != nil {
-		fmt.Fprintln(os.Stderr, "go not found; run 'go get github.com/owenrumney/go-lsp@latest' in the new project")
-	} else {
-		if err := runGo(outDir, "get", "github.com/owenrumney/go-lsp@latest"); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: go get failed: %v\n", err)
-		}
-		if err := runGo(outDir, "mod", "tidy"); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: go mod tidy failed: %v\n", err)
-		}
-	}
+	fetchDependencies(outDir)
 
 	fmt.Printf("\nCreated %s/\n", outDir)
 	fmt.Println("  main.go            — server entrypoint")
 	fmt.Println("  handler/handler.go — handler with selected interfaces")
 	fmt.Println("  handler/handler_test.go — starter test using servertest")
 	fmt.Println("  go.mod")
-	fmt.Printf("\nNext: cd %s && go build -o %s .\n", outDir, *name+"-lsp")
+	fmt.Printf("\nNext: cd %s && go build -o %s .\n", outDir, outDir)
 }
 
 func generate(outDir string, data templateData) error {
@@ -155,10 +94,72 @@ func generate(outDir string, data templateData) error {
 	return nil
 }
 
+// readOptions reads flags, prompts for any that are missing, and exits on invalid input.
+func readOptions() templateData {
+	name := flag.String("name", "", "server name")
+	module := flag.String("module", "", "Go module path")
+	langID := flag.String("lang", "", "language ID")
+	features := flag.String("features", "", "comma-separated features (hover,completion,diagnostics,definition,references,formatting,codeactions,symbols)")
+	flag.Parse()
+
+	reader := bufio.NewReader(os.Stdin)
+
+	if *name == "" {
+		*name = prompt(reader, "Server name")
+	}
+	if *name == "" {
+		fatal("server name is required")
+	}
+	if !validName.MatchString(*name) {
+		fatal("invalid server name %q: up to 64 lowercase letters, digits, '-' or '_', starting with a letter", *name)
+	}
+
+	promptDefault(reader, module, "Module path", fmt.Sprintf("github.com/user/%s-lsp", *name))
+	promptDefault(reader, langID, "Language ID", "plaintext")
+	promptDefault(reader, features, "Features (comma-separated)", "hover,completion,diagnostics")
+
+	featureList := parseFeatures(*features)
+	for _, f := range featureList {
+		if !validFeatures[f] {
+			fatal("unknown feature: %s\nvalid features: hover, completion, diagnostics, definition, references, formatting, codeactions, symbols", f)
+		}
+	}
+
+	return templateData{
+		Name:     *name,
+		Module:   *module,
+		LangID:   *langID,
+		Features: featureList,
+	}
+}
+
 func prompt(reader *bufio.Reader, label string) string {
 	fmt.Printf("%s: ", label)
 	line, _ := reader.ReadString('\n')
 	return strings.TrimSpace(line)
+}
+
+// promptDefault fills an empty value from the prompt, falling back to def.
+func promptDefault(reader *bufio.Reader, value *string, label, def string) {
+	if *value == "" {
+		*value = prompt(reader, fmt.Sprintf("%s [%s]", label, def))
+	}
+	if *value == "" {
+		*value = def
+	}
+}
+
+func fetchDependencies(dir string) {
+	if _, err := exec.LookPath("go"); err != nil {
+		fmt.Fprintln(os.Stderr, "go not found; run 'go get github.com/owenrumney/go-lsp@latest' in the new project")
+		return
+	}
+	if err := runGo(dir, "get", "github.com/owenrumney/go-lsp@latest"); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: go get failed: %v\n", err)
+	}
+	if err := runGo(dir, "mod", "tidy"); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: go mod tidy failed: %v\n", err)
+	}
 }
 
 func runGo(dir string, args ...string) error {

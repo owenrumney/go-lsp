@@ -101,7 +101,7 @@ type SemanticTokensEdit struct {
 }
 
 // UnmarshalJSON accepts the boolean and object forms of "range" and "full".
-// gopls sends full as true rather than an object.
+// gopls sends full as true rather than an object. A literal false decodes to nil.
 func (o *SemanticTokensOptions) UnmarshalJSON(data []byte) error {
 	type plain SemanticTokensOptions
 
@@ -115,7 +115,7 @@ func (o *SemanticTokensOptions) UnmarshalJSON(data []byte) error {
 	}
 
 	*o = SemanticTokensOptions(shadow.plain)
-	o.Range = semanticTokensRangeFromJSON(shadow.Range)
+	o.Range = providerBool(shadow.Range)
 
 	full, err := semanticTokensFullFromJSON(shadow.Full)
 	if err != nil {

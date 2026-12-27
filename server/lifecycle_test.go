@@ -15,10 +15,14 @@ import (
 
 // lifecycleClient drives a server over a net.Pipe with raw JSON-RPC messages.
 type lifecycleClient struct {
-	t       *testing.T
-	conn    *jsonrpc.Conn
-	end     net.Conn
+	rawClient
 	runDone <-chan error
+}
+
+// rawClient exchanges raw JSON-RPC messages with a server under test.
+type rawClient struct {
+	t    *testing.T
+	conn *jsonrpc.Conn
 }
 
 func startLifecycleServer(t *testing.T, h LifecycleHandler, opts ...Option) *lifecycleClient {
@@ -33,14 +37,12 @@ func startLifecycleServer(t *testing.T, h LifecycleHandler, opts ...Option) *lif
 	t.Cleanup(func() { _ = clientEnd.Close() })
 
 	return &lifecycleClient{
-		t:       t,
-		conn:    jsonrpc.NewConn(clientEnd, jsonrpc.NewDispatcher()),
-		end:     clientEnd,
-		runDone: runDone,
+		rawClient: rawClient{t: t, conn: jsonrpc.NewConn(clientEnd, jsonrpc.NewDispatcher())},
+		runDone:   runDone,
 	}
 }
 
-func (c *lifecycleClient) call(id int64, method string, params any) *jsonrpc.Response {
+func (c *rawClient) call(id int64, method string, params any) *jsonrpc.Response {
 	c.t.Helper()
 	req, err := jsonrpc.NewRequest(jsonrpc.IntID(id), method, params)
 	if err != nil {
@@ -60,7 +62,19 @@ func (c *lifecycleClient) call(id int64, method string, params any) *jsonrpc.Res
 	return resp
 }
 
-func (c *lifecycleClient) notify(method string, params any) {
+// callInto fails the test on an error response and decodes the result into out.
+func (c *rawClient) callInto(id int64, method string, params, out any) {
+	c.t.Helper()
+	resp := c.call(id, method, params)
+	if resp.Error != nil {
+		c.t.Fatalf("%s failed: %v", method, resp.Error)
+	}
+	if err := json.Unmarshal(resp.Result, out); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+func (c *rawClient) notify(method string, params any) {
 	c.t.Helper()
 	notif, err := jsonrpc.NewNotification(method, params)
 	if err != nil {

@@ -76,7 +76,7 @@ func TestServerCapabilitiesFalseMeansUnsupported(t *testing.T) {
 	const body = `{
 	  "codeActionProvider": false,
 	  "hoverProvider": false,
-	  "semanticTokensProvider": {"legend": {"tokenTypes": [], "tokenModifiers": []}, "full": false}
+	  "semanticTokensProvider": {"legend": {"tokenTypes": [], "tokenModifiers": []}, "full": false, "range": false}
 	}`
 
 	var caps ServerCapabilities
@@ -92,5 +92,16 @@ func TestServerCapabilitiesFalseMeansUnsupported(t *testing.T) {
 	}
 	if caps.SemanticTokensProvider.Full != nil {
 		t.Error("semanticTokens full: false should be nil")
+	}
+	if caps.SemanticTokensProvider.Range != nil {
+		t.Error("semanticTokens range: false should be nil")
+	}
+
+	var requests SemanticTokensRequestsCapabilities
+	if err := json.Unmarshal([]byte(`{"range": false}`), &requests); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Range != nil {
+		t.Error("requests range: false should be nil")
 	}
 }

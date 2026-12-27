@@ -34,20 +34,30 @@ type Conn struct {
 	cancelMu              sync.Mutex
 	cancels               map[string]context.CancelFunc
 	nextID                atomic.Int64
-	pendingMu             sync.Mutex
-	pending               map[string]chan *Response
+	pending               pendingCalls
 	requestTimeout        time.Duration
 	callTimeout           time.Duration
 	maxConcurrentRequests int
 	requestSem            chan struct{}
 	handlers              sync.WaitGroup
-	queueMu               sync.Mutex
-	queue                 []any
-	queueReady            chan struct{}
+	queue                 dispatchQueue
 	exitOnce              sync.Once
 	exitCh                chan struct{}
 	closeOnce             sync.Once
 	closedCh              chan struct{}
+}
+
+// pendingCalls maps request IDs to the channels awaiting their responses.
+type pendingCalls struct {
+	mu    sync.Mutex
+	calls map[string]chan *Response
+}
+
+// dispatchQueue is an unbounded FIFO; ready is signalled after each push.
+type dispatchQueue struct {
+	mu    sync.Mutex
+	items []any
+	ready chan struct{}
 }
 
 // Pending is an outbound request awaiting its response.
@@ -66,8 +76,8 @@ func NewConn(rw io.ReadWriteCloser, dispatcher *Dispatcher) *Conn {
 		closer:     rw,
 		dispatcher: dispatcher,
 		cancels:    make(map[string]context.CancelFunc),
-		pending:    make(map[string]chan *Response),
-		queueReady: make(chan struct{}, 1),
+		pending:    pendingCalls{calls: make(map[string]chan *Response)},
+		queue:      dispatchQueue{ready: make(chan struct{}, 1)},
 		exitCh:     make(chan struct{}),
 		closedCh:   make(chan struct{}),
 	}
@@ -75,7 +85,7 @@ func NewConn(rw io.ReadWriteCloser, dispatcher *Dispatcher) *Conn {
 
 // ReadMessage reads and decodes a single Content-Length framed JSON-RPC message.
 func (c *Conn) ReadMessage() (any, error) {
-	contentLen, err := c.readHeaders()
+	contentLen, err := ReadHeaders(c.reader)
 	if err != nil {
 		return nil, err
 	}
@@ -88,10 +98,11 @@ func (c *Conn) ReadMessage() (any, error) {
 	return DecodeMessage(body)
 }
 
-func (c *Conn) readHeaders() (int, error) {
+// ReadHeaders consumes one header block from r and returns its validated Content-Length.
+func ReadHeaders(r interface{ ReadString(byte) (string, error) }) (int, error) {
 	contentLen := -1
 	for {
-		line, err := c.reader.ReadString('\n')
+		line, err := r.ReadString('\n')
 		if err != nil {
 			return 0, fmt.Errorf("jsonrpc: failed to read header: %w", err)
 		}
@@ -120,16 +131,18 @@ func (c *Conn) readHeaders() (int, error) {
 func (c *Conn) WriteMessage(msg any) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
-		return err
+		return fmt.Errorf("jsonrpc: write message: %w", err)
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(data))
 	if _, err := io.WriteString(c.writer, header); err != nil {
-		return err
+		return fmt.Errorf("jsonrpc: write message: %w", err)
 	}
-	_, err = c.writer.Write(data)
-	return err
+	if _, err := c.writer.Write(data); err != nil {
+		return fmt.Errorf("jsonrpc: write message: %w", err)
+	}
+	return nil
 }
 
 // Serve reads messages in a loop and dispatches them in receipt order:
@@ -151,15 +164,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 	// Must run before handlers.Wait: a handler blocked in Call would deadlock it.
 	defer c.closeOnce.Do(func() { close(c.closedCh) })
 
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-c.exitCh:
-		}
-		if c.closer != nil {
-			_ = c.closer.Close()
-		}
-	}()
+	go c.closeOnDone(ctx)
 
 	c.handlers.Add(1)
 	go func() {
@@ -167,24 +172,8 @@ func (c *Conn) Serve(ctx context.Context) error {
 		c.dispatchWorker(ctx)
 	}()
 
-	type readResult struct {
-		msg any
-		err error
-	}
 	readCh := make(chan readResult)
-	go func() {
-		for {
-			msg, err := c.ReadMessage()
-			select {
-			case readCh <- readResult{msg, err}:
-			case <-ctx.Done():
-				return
-			}
-			if err != nil && !errors.Is(err, ErrParse) && !errors.Is(err, ErrInvalidMessage) {
-				return
-			}
-		}
-	}()
+	go c.readLoop(ctx, readCh)
 
 	for {
 		if err := c.serveErr(ctx); err != nil {
@@ -203,39 +192,84 @@ func (c *Conn) Serve(ctx context.Context) error {
 			if serveErr := c.serveErr(ctx); serveErr != nil {
 				return serveErr
 			}
-			// Decode errors leave the framing intact, so keep serving.
-			if errors.Is(r.err, ErrParse) {
-				_ = c.WriteMessage(NewErrorResponse(ID{}, NewError(CodeParseError, r.err.Error())))
-				continue
+			if !c.replyDecodeError(r.err) {
+				return r.err
 			}
-			if errors.Is(r.err, ErrInvalidMessage) {
-				_ = c.WriteMessage(NewErrorResponse(ID{}, NewError(CodeInvalidRequest, r.err.Error())))
-				continue
-			}
-			return r.err
+			continue
 		}
 
-		switch m := r.msg.(type) {
-		case *Request:
-			reqCtx, reqCancel := context.WithCancel(ctx) //nolint:gosec // released via finishRequest
-			c.cancelMu.Lock()
-			c.cancels[m.ID.String()] = reqCancel
-			c.cancelMu.Unlock()
-			c.enqueue(queuedRequest{req: m, ctx: reqCtx})
-		case *Notification:
-			switch m.Method {
-			case "$/cancelRequest":
-				c.handleCancel(m)
-			case "exit":
-				// Inline so the server can always terminate, even with the
-				// dispatch queue backed up.
-				c.handleNotification(ctx, m)
-			default:
-				c.enqueue(m)
-			}
-		case *Response:
-			c.routeResponse(m)
+		c.route(ctx, r.msg)
+	}
+}
+
+// closeOnDone closes the transport once ctx ends or exit arrives.
+func (c *Conn) closeOnDone(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-c.exitCh:
+	}
+	if c.closer != nil {
+		_ = c.closer.Close()
+	}
+}
+
+type readResult struct {
+	msg any
+	err error
+}
+
+// readLoop feeds readCh until ctx ends or a read fails unrecoverably.
+func (c *Conn) readLoop(ctx context.Context, readCh chan<- readResult) {
+	for {
+		msg, err := c.ReadMessage()
+		select {
+		case readCh <- readResult{msg, err}:
+		case <-ctx.Done():
+			return
 		}
+		if err != nil && !errors.Is(err, ErrParse) && !errors.Is(err, ErrInvalidMessage) {
+			return
+		}
+	}
+}
+
+// replyDecodeError answers a decode error, which leaves the framing intact. It
+// reports false when err is not one and the connection cannot continue.
+func (c *Conn) replyDecodeError(err error) bool {
+	var code int
+	switch {
+	case errors.Is(err, ErrParse):
+		code = CodeParseError
+	case errors.Is(err, ErrInvalidMessage):
+		code = CodeInvalidRequest
+	default:
+		return false
+	}
+	_ = c.WriteMessage(NewErrorResponse(ID{}, NewError(code, err.Error())))
+	return true
+}
+
+func (c *Conn) route(ctx context.Context, msg any) {
+	switch m := msg.(type) {
+	case *Request:
+		reqCtx, reqCancel := context.WithCancel(ctx) //nolint:gosec // released via finishRequest
+		c.cancelMu.Lock()
+		c.cancels[m.ID.String()] = reqCancel
+		c.cancelMu.Unlock()
+		c.queue.push(queuedRequest{req: m, ctx: reqCtx})
+	case *Notification:
+		switch m.Method {
+		case "$/cancelRequest":
+			c.handleCancel(m)
+		case "exit":
+			// Inline so the server can always terminate, even with the
+			// dispatch queue backed up.
+			c.handleNotification(ctx, m)
+		default:
+			c.queue.push(m)
+		}
+	case *Response:
+		c.pending.route(m)
 	}
 }
 
@@ -248,14 +282,25 @@ func (c *Conn) serveErr(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (c *Conn) enqueue(msg any) {
-	c.queueMu.Lock()
-	c.queue = append(c.queue, msg)
-	c.queueMu.Unlock()
+func (q *dispatchQueue) push(msg any) {
+	q.mu.Lock()
+	q.items = append(q.items, msg)
+	q.mu.Unlock()
 	select {
-	case c.queueReady <- struct{}{}:
+	case q.ready <- struct{}{}:
 	default:
 	}
+}
+
+func (q *dispatchQueue) pop() (any, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.items) == 0 {
+		return nil, false
+	}
+	msg := q.items[0]
+	q.items = q.items[1:]
+	return msg, true
 }
 
 // queuedRequest pairs a request with the receipt-scoped context that
@@ -270,17 +315,13 @@ func (c *Conn) dispatchWorker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-c.queueReady:
+		case <-c.queue.ready:
 		}
 		for {
-			c.queueMu.Lock()
-			if len(c.queue) == 0 {
-				c.queueMu.Unlock()
+			msg, ok := c.queue.pop()
+			if !ok {
 				break
 			}
-			msg := c.queue[0]
-			c.queue = c.queue[1:]
-			c.queueMu.Unlock()
 
 			switch m := msg.(type) {
 			case queuedRequest:
@@ -434,15 +475,13 @@ func (c *Conn) CallAsync(method string, params any) (*Pending, error) {
 
 	ch := make(chan *Response, 1)
 
-	c.pendingMu.Lock()
-	c.pending[id.String()] = ch
-	c.pendingMu.Unlock()
+	c.pending.add(id, ch)
 
 	p := &Pending{conn: c, id: id, method: method, ch: ch}
 
 	if err := c.WriteMessage(req); err != nil {
 		p.release()
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", method, err)
 	}
 	return p, nil
 }
@@ -483,16 +522,25 @@ func (p *Pending) Cancel() {
 }
 
 func (p *Pending) release() {
-	p.conn.pendingMu.Lock()
-	delete(p.conn.pending, p.id.String())
-	p.conn.pendingMu.Unlock()
+	p.conn.pending.remove(p.id)
 }
 
-func (c *Conn) routeResponse(resp *Response) {
-	idStr := resp.ID.String()
-	c.pendingMu.Lock()
-	ch, ok := c.pending[idStr]
-	c.pendingMu.Unlock()
+func (p *pendingCalls) add(id ID, ch chan *Response) {
+	p.mu.Lock()
+	p.calls[id.String()] = ch
+	p.mu.Unlock()
+}
+
+func (p *pendingCalls) remove(id ID) {
+	p.mu.Lock()
+	delete(p.calls, id.String())
+	p.mu.Unlock()
+}
+
+func (p *pendingCalls) route(resp *Response) {
+	p.mu.Lock()
+	ch, ok := p.calls[resp.ID.String()]
+	p.mu.Unlock()
 	if ok {
 		// Non-blocking: a duplicate response must not wedge the read loop.
 		select {

@@ -57,7 +57,7 @@ func redactRawMessage(raw json.RawMessage, opts TraceExportOptions) json.RawMess
 		return append(json.RawMessage(nil), raw...)
 	}
 
-	redactValue(v, opts, "")
+	redactValue(v, opts)
 
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -66,51 +66,47 @@ func redactRawMessage(raw json.RawMessage, opts TraceExportOptions) json.RawMess
 	return data
 }
 
-func redactValue(v any, opts TraceExportOptions, key string) {
+func redactValue(v any, opts TraceExportOptions) {
 	switch x := v.(type) {
 	case map[string]any:
-		for k, child := range x {
-			if opts.RedactDocumentText && isDocumentTextKey(k) {
-				x[k] = "[redacted]"
-				continue
-			}
-			redactValue(child, opts, k)
-		}
-		if opts.RedactFilePaths {
-			for k, child := range x {
-				redactedKey := redactFilePaths(k)
-				if redactedKey != k {
-					delete(x, k)
-					x[redactedKey] = child
-				}
-			}
-		}
+		redactMap(x, opts)
 	case []any:
-		for _, child := range x {
-			redactValue(child, opts, key)
-		}
-	case string:
-		_ = key
+		redactSlice(x, opts)
 	}
+}
 
+func redactMap(m map[string]any, opts TraceExportOptions) {
+	for k, child := range m {
+		if opts.RedactDocumentText && isDocumentTextKey(k) {
+			m[k] = "[redacted]"
+			continue
+		}
+		m[k] = redactChild(child, opts)
+	}
 	if !opts.RedactFilePaths {
 		return
 	}
-
-	switch x := v.(type) {
-	case map[string]any:
-		for k, child := range x {
-			if s, ok := child.(string); ok {
-				x[k] = redactFilePaths(s)
-			}
-		}
-	case []any:
-		for i, child := range x {
-			if s, ok := child.(string); ok {
-				x[i] = redactFilePaths(s)
-			}
+	for k, child := range m {
+		redactedKey := redactFilePaths(k)
+		if redactedKey != k {
+			delete(m, k)
+			m[redactedKey] = child
 		}
 	}
+}
+
+func redactSlice(s []any, opts TraceExportOptions) {
+	for i, child := range s {
+		s[i] = redactChild(child, opts)
+	}
+}
+
+func redactChild(child any, opts TraceExportOptions) any {
+	if s, ok := child.(string); ok && opts.RedactFilePaths {
+		return redactFilePaths(s)
+	}
+	redactValue(child, opts)
+	return child
 }
 
 func isDocumentTextKey(key string) bool {

@@ -17,7 +17,7 @@ func (h *handler) Initialize(_ context.Context, _ *lsp.InitializeParams) (*lsp.I
 	return &lsp.InitializeResult{
 		Capabilities: lsp.ServerCapabilities{
 			CompletionProvider: &lsp.CompletionOptions{
-				ResolveProvider: boolPtr(true),
+				ResolveProvider: new(true),
 			},
 		},
 		ServerInfo: &lsp.ServerInfo{Name: "completion-example", Version: "0.1.0"},
@@ -45,8 +45,6 @@ func (h *handler) ResolveCompletionItem(_ context.Context, item *lsp.CompletionI
 	}
 	return item, nil
 }
-
-func boolPtr(b bool) *bool { return &b }
 
 func main() {
 	srv := server.NewServer(&handler{})

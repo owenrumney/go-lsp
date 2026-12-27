@@ -201,58 +201,15 @@ func (d *DebugUI) handleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *DebugUI) handleMessages(w http.ResponseWriter, r *http.Request) {
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > 1000 {
-		limit = 1000
-	}
-
-	entries := d.recorder.store.Entries(offset, limit)
-	if entries == nil {
-		entries = []Entry{}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(entries)
+	servePage(w, r, d.recorder.store.Entries)
 }
 
 func (d *DebugUI) handleSearch(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	if q == "" {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte("[]"))
-		return
-	}
-
-	entries := d.recorder.store.Search(q)
-	if entries == nil {
-		entries = []Entry{}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(entries)
+	serveSearch(w, r, d.recorder.store.Search)
 }
 
 func (d *DebugUI) handleLogs(w http.ResponseWriter, r *http.Request) {
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > 1000 {
-		limit = 1000
-	}
-
-	entries := d.recorder.logStore.Entries(offset, limit)
-	if entries == nil {
-		entries = []LogEntry{}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(entries)
+	servePage(w, r, d.recorder.logStore.Entries)
 }
 
 func (d *DebugUI) handleMessagesClear(w http.ResponseWriter, _ *http.Request) {
@@ -268,20 +225,7 @@ func (d *DebugUI) handleLogsClear(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (d *DebugUI) handleLogSearch(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	if q == "" {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte("[]"))
-		return
-	}
-
-	entries := d.recorder.logStore.Search(q)
-	if entries == nil {
-		entries = []LogEntry{}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(entries)
+	serveSearch(w, r, d.recorder.logStore.Search)
 }
 
 func (d *DebugUI) handleStats(w http.ResponseWriter, _ *http.Request) {
@@ -298,6 +242,32 @@ func (d *DebugUI) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	_, _ = w.Write(data)
+}
+
+func servePage[T any](w http.ResponseWriter, r *http.Request, entries func(offset, limit int) []T) {
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 100
+	}
+	writeList(w, entries(max(offset, 0), min(limit, 1000)))
+}
+
+func serveSearch[T any](w http.ResponseWriter, r *http.Request, search func(string) []T) {
+	var entries []T
+	if q := r.URL.Query().Get("q"); q != "" {
+		entries = search(q)
+	}
+	writeList(w, entries)
+}
+
+// writeList encodes nil as an empty array.
+func writeList[T any](w http.ResponseWriter, entries []T) {
+	if entries == nil {
+		entries = []T{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(entries)
 }
 
 // staticFiles returns the filesystem for the embedded static files.

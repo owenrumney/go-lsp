@@ -5,11 +5,14 @@ import (
 
 	"github.com/owenrumney/go-lsp/document"
 	"github.com/owenrumney/go-lsp/lsp"
+	"github.com/owenrumney/go-lsp/server"
 	"github.com/owenrumney/go-lsp/servertest"
 )
 
 func TestSymbolsExample(t *testing.T) {
-	h := servertest.New(t, &handler{docs: document.NewStore()})
+	store := document.NewStore()
+	h := servertest.New(t, &handler{docs: store},
+		servertest.WithServerOptions(server.WithDocumentStore(store)))
 	uri := lsp.DocumentURI("file:///test.toy")
 	text := "class App:\nfunc run\n## Section"
 

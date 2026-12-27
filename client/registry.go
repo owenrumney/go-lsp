@@ -16,6 +16,32 @@ type registry struct {
 	order []string
 }
 
+// staticSupport maps methods to the capability that enables them. Providers
+// that decode false to non-nil disabled options need Enabled, not a nil check.
+var staticSupport = map[string]func(*lsp.ServerCapabilities) bool{
+	"textDocument/didOpen":           func(c *lsp.ServerCapabilities) bool { return c.TextDocumentSync != nil },
+	"textDocument/didChange":         func(c *lsp.ServerCapabilities) bool { return c.TextDocumentSync != nil },
+	"textDocument/didClose":          func(c *lsp.ServerCapabilities) bool { return c.TextDocumentSync != nil },
+	"textDocument/hover":             func(c *lsp.ServerCapabilities) bool { return c.HoverProvider != nil },
+	"textDocument/completion":        func(c *lsp.ServerCapabilities) bool { return c.CompletionProvider != nil },
+	"textDocument/definition":        func(c *lsp.ServerCapabilities) bool { return c.DefinitionProvider != nil },
+	"textDocument/declaration":       func(c *lsp.ServerCapabilities) bool { return c.DeclarationProvider != nil },
+	"textDocument/typeDefinition":    func(c *lsp.ServerCapabilities) bool { return c.TypeDefinitionProvider != nil },
+	"textDocument/implementation":    func(c *lsp.ServerCapabilities) bool { return c.ImplementationProvider != nil },
+	"textDocument/references":        func(c *lsp.ServerCapabilities) bool { return c.ReferencesProvider != nil },
+	"textDocument/documentSymbol":    func(c *lsp.ServerCapabilities) bool { return c.DocumentSymbolProvider.Enabled() },
+	"textDocument/codeAction":        func(c *lsp.ServerCapabilities) bool { return c.CodeActionProvider.Enabled() },
+	"textDocument/formatting":        func(c *lsp.ServerCapabilities) bool { return c.DocumentFormattingProvider != nil },
+	"textDocument/rangeFormatting":   func(c *lsp.ServerCapabilities) bool { return c.DocumentRangeFormattingProvider != nil },
+	"textDocument/rename":            func(c *lsp.ServerCapabilities) bool { return c.RenameProvider.Enabled() },
+	"textDocument/signatureHelp":     func(c *lsp.ServerCapabilities) bool { return c.SignatureHelpProvider != nil },
+	"textDocument/documentHighlight": func(c *lsp.ServerCapabilities) bool { return c.DocumentHighlightProvider != nil },
+	"textDocument/inlayHint":         func(c *lsp.ServerCapabilities) bool { return c.InlayHintProvider.Enabled() },
+	"textDocument/diagnostic":        func(c *lsp.ServerCapabilities) bool { return c.DiagnosticProvider != nil },
+	"workspace/symbol":               func(c *lsp.ServerCapabilities) bool { return c.WorkspaceSymbolProvider.Enabled() },
+	"workspace/executeCommand":       func(c *lsp.ServerCapabilities) bool { return c.ExecuteCommandProvider != nil },
+}
+
 func newRegistry() *registry {
 	return &registry{byID: make(map[string]lsp.Registration)}
 }
@@ -135,52 +161,6 @@ func suffixMatches(uri, ext string) bool {
 }
 
 func (c *Client) staticallySupports(method string) bool {
-	caps := c.caps
-	switch method {
-	case "textDocument/didOpen", "textDocument/didChange", "textDocument/didClose":
-		return caps.TextDocumentSync != nil
-	case "textDocument/hover":
-		return caps.HoverProvider != nil
-	case "textDocument/completion":
-		return caps.CompletionProvider != nil
-	case "textDocument/definition":
-		return caps.DefinitionProvider != nil
-	case "textDocument/declaration":
-		return caps.DeclarationProvider != nil
-	case "textDocument/typeDefinition":
-		return caps.TypeDefinitionProvider != nil
-	case "textDocument/implementation":
-		return caps.ImplementationProvider != nil
-	case "textDocument/references":
-		return caps.ReferencesProvider != nil
-	case "textDocument/documentSymbol":
-		// false decodes to non-nil disabled options, so a nil check is not enough.
-		return caps.DocumentSymbolProvider.Enabled()
-	case "textDocument/codeAction":
-		// false decodes to non-nil disabled options, so a nil check is not enough.
-		return caps.CodeActionProvider.Enabled()
-	case "textDocument/formatting":
-		return caps.DocumentFormattingProvider != nil
-	case "textDocument/rangeFormatting":
-		return caps.DocumentRangeFormattingProvider != nil
-	case "textDocument/rename":
-		// false decodes to non-nil disabled options, so a nil check is not enough.
-		return caps.RenameProvider.Enabled()
-	case "textDocument/signatureHelp":
-		return caps.SignatureHelpProvider != nil
-	case "textDocument/documentHighlight":
-		return caps.DocumentHighlightProvider != nil
-	case "textDocument/inlayHint":
-		// false decodes to non-nil disabled options, so a nil check is not enough.
-		return caps.InlayHintProvider.Enabled()
-	case "textDocument/diagnostic":
-		return caps.DiagnosticProvider != nil
-	case "workspace/symbol":
-		// false decodes to non-nil disabled options, so a nil check is not enough.
-		return caps.WorkspaceSymbolProvider.Enabled()
-	case "workspace/executeCommand":
-		return caps.ExecuteCommandProvider != nil
-	default:
-		return false
-	}
+	supported, ok := staticSupport[method]
+	return ok && supported(&c.caps)
 }
