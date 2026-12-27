@@ -1,6 +1,7 @@
 package servertest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -60,21 +61,15 @@ func (s *clientRequestStore) all() []ClientRequest {
 }
 
 func (s *clientRequestStore) wait(ctx context.Context, method string) (ClientRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for {
+	return waitFor(ctx, s.cond, cmp.Or(method, "any request"), func() (ClientRequest, bool) {
 		for _, req := range s.requests {
 			if method == "" || req.Method == method {
 				req.Params = cloneRawMessage(req.Params)
-				return req, nil
+				return req, true
 			}
 		}
-
-		if err := waitCond(ctx, s.cond); err != nil {
-			return ClientRequest{}, err
-		}
-	}
+		return ClientRequest{}, false
+	})
 }
 
 // SetClientResponse configures the response returned for a server-to-client request method.
@@ -95,7 +90,7 @@ func (h *Harness) ClientRequests() []ClientRequest {
 	return h.clientRequests.all()
 }
 
-// WaitForClientRequest waits until the server sends a matching server-to-client request.
+// WaitForClientRequest waits until the server sends a matching server-to-client request and returns the first.
 // Pass an empty method to wait for any request.
 func (h *Harness) WaitForClientRequest(ctx context.Context, method string) (ClientRequest, error) {
 	return h.clientRequests.wait(ctx, method)

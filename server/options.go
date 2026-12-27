@@ -22,8 +22,8 @@ type Option func(*Server)
 // and the server continues without the HTTP UI.
 func WithDebugUI(addr string) Option {
 	return func(s *Server) {
-		s.debugAddr = addr
-		s.debugCapture = true
+		s.debug.addr = addr
+		s.debug.capture = true
 	}
 }
 
@@ -33,7 +33,7 @@ func WithDebugUI(addr string) Option {
 // SaveDebugTrace and ExportDebugTrace.
 func WithDebugCapture() Option {
 	return func(s *Server) {
-		s.debugCapture = true
+		s.debug.capture = true
 	}
 }
 
@@ -84,7 +84,7 @@ func WithNotificationMiddleware(middleware ...NotificationMiddleware) Option {
 // means no timeout (the default).
 func WithRequestTimeout(d time.Duration) Option {
 	return func(s *Server) {
-		s.requestTimeout = d
+		s.limits.requestTimeout = d
 	}
 }
 
@@ -96,7 +96,7 @@ func WithRequestTimeout(d time.Duration) Option {
 // client that has stopped reading.
 func WithClientCallTimeout(d time.Duration) Option {
 	return func(s *Server) {
-		s.clientCallTimeout = d
+		s.limits.clientCallTimeout = d
 	}
 }
 
@@ -104,7 +104,7 @@ func WithClientCallTimeout(d time.Duration) Option {
 // A value <= 0 keeps the default unlimited behavior. Notifications are unaffected.
 func WithMaxConcurrentRequests(n int) Option {
 	return func(s *Server) {
-		s.maxConcurrentRequests = n
+		s.limits.maxConcurrentRequests = n
 	}
 }
 

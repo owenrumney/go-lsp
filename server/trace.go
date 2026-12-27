@@ -40,15 +40,10 @@ type TraceExportOptions struct {
 // Capture must be enabled with WithDebugCapture or WithDebugUI, and Run must
 // have started.
 func (s *Server) ExportDebugTrace(opts TraceExportOptions) ([]byte, error) {
-	if s.recorder == nil {
+	if s.debug.recorder == nil {
 		return nil, ErrDebugTraceUnavailable
 	}
-	return s.recorder.ExportTrace(debugui.TraceExportOptions{
-		RedactDocumentText: opts.RedactDocumentText,
-		RedactFilePaths:    opts.RedactFilePaths,
-		RedactLogs:         opts.RedactLogs,
-		Pretty:             opts.Pretty,
-	})
+	return s.debug.recorder.ExportTrace(debugui.TraceExportOptions(opts))
 }
 
 // SaveDebugTrace writes a JSON snapshot of the active debug UI session to path.
@@ -60,12 +55,14 @@ func (s *Server) SaveDebugTrace(path string, opts TraceExportOptions) error {
 	if err != nil {
 		return err
 	}
-	return writeDebugTraceFile(path, data)
+	if err := writeDebugTraceFile(path, data); err != nil {
+		return fmt.Errorf("save debug trace %s: %w", path, err)
+	}
+	return nil
 }
 
 func writeDebugTraceFile(path string, data []byte) (err error) {
-	cleanPath := filepath.Clean(path)
-	dir, name := filepath.Split(cleanPath)
+	dir, name := filepath.Split(filepath.Clean(path))
 	if name == "" || name == "." || name == string(filepath.Separator) {
 		return fmt.Errorf("%w: missing file name", ErrInvalidDebugTracePath)
 	}
@@ -83,27 +80,23 @@ func writeDebugTraceFile(path string, data []byte) (err error) {
 		}
 	}()
 
-	if info, statErr := root.Lstat(name); statErr == nil {
-		mode := info.Mode()
-		if mode&fs.ModeSymlink != 0 || !mode.IsRegular() {
-			return fmt.Errorf("%w: %s", ErrInvalidDebugTracePath, cleanPath)
-		}
-	} else if !errors.Is(statErr, fs.ErrNotExist) {
-		return statErr
+	if err := checkTraceTarget(root, name); err != nil {
+		return err
 	}
+	return root.WriteFile(name, data, 0o600)
+}
 
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+// checkTraceTarget rejects an existing target that is not a regular file.
+func checkTraceTarget(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if cerr := f.Close(); cerr != nil && err == nil {
-			err = cerr
-		}
-	}()
-
-	if _, err := f.Write(data); err != nil {
-		return err
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: not a regular file", ErrInvalidDebugTracePath)
 	}
 	return nil
 }

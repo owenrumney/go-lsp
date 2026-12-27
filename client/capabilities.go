@@ -15,39 +15,39 @@ func DefaultCapabilities() lsp.ClientCapabilities {
 			PositionEncodings: []lsp.PositionEncodingKind{lsp.PositionEncodingUTF16},
 		},
 		Workspace: &lsp.WorkspaceClientCapabilities{
-			ApplyEdit:     boolPtr(true),
-			Configuration: boolPtr(true),
+			ApplyEdit:     new(true),
+			Configuration: new(true),
 			WorkspaceEdit: &lsp.WorkspaceEditClientCapabilities{
-				DocumentChanges: boolPtr(true),
+				DocumentChanges: new(true),
 			},
 			DidChangeConfiguration: dynamic(),
 			DidChangeWatchedFiles:  dynamic(),
 			ExecuteCommand:         dynamic(),
-			WorkspaceFolders:       boolPtr(true),
+			WorkspaceFolders:       new(true),
 		},
 		TextDocument: &lsp.TextDocumentClientCapabilities{
 			Synchronization: &lsp.TextDocumentSyncClientCapabilities{
-				DynamicRegistration: boolPtr(true),
+				DynamicRegistration: new(true),
 			},
 			Completion: &lsp.CompletionClientCapabilities{
-				DynamicRegistration: boolPtr(true),
+				DynamicRegistration: new(true),
 			},
 			Hover: &lsp.HoverClientCapabilities{
-				DynamicRegistration: boolPtr(true),
+				DynamicRegistration: new(true),
 				ContentFormat:       []lsp.MarkupKind{lsp.Markdown, lsp.PlainText},
 			},
-			Declaration:       &lsp.DeclarationClientCapabilities{DynamicRegistration: boolPtr(true)},
-			Definition:        &lsp.DefinitionClientCapabilities{DynamicRegistration: boolPtr(true)},
-			TypeDefinition:    &lsp.TypeDefinitionClientCapabilities{DynamicRegistration: boolPtr(true)},
-			Implementation:    &lsp.ImplementationClientCapabilities{DynamicRegistration: boolPtr(true)},
+			Declaration:       &lsp.DeclarationClientCapabilities{DynamicRegistration: new(true)},
+			Definition:        &lsp.DefinitionClientCapabilities{DynamicRegistration: new(true)},
+			TypeDefinition:    &lsp.TypeDefinitionClientCapabilities{DynamicRegistration: new(true)},
+			Implementation:    &lsp.ImplementationClientCapabilities{DynamicRegistration: new(true)},
 			References:        dynamic(),
 			DocumentHighlight: dynamic(),
 			DocumentSymbol: &lsp.DocumentSymbolClientCapabilities{
-				DynamicRegistration:               boolPtr(true),
-				HierarchicalDocumentSymbolSupport: boolPtr(true),
+				DynamicRegistration:               new(true),
+				HierarchicalDocumentSymbolSupport: new(true),
 			},
 			CodeAction: &lsp.CodeActionClientCapabilities{
-				DynamicRegistration: boolPtr(true),
+				DynamicRegistration: new(true),
 				// Without this, servers answer with Command[] instead of CodeAction[].
 				CodeActionLiteralSupport: &struct {
 					CodeActionKind struct {
@@ -67,23 +67,21 @@ func DefaultCapabilities() lsp.ClientCapabilities {
 					}},
 				},
 			},
-			Rename: &lsp.RenameClientCapabilities{DynamicRegistration: boolPtr(true)},
+			Rename: &lsp.RenameClientCapabilities{DynamicRegistration: new(true)},
 			Diagnostic: &lsp.DiagnosticClientCapabilities{
-				DynamicRegistration: boolPtr(true),
+				DynamicRegistration: new(true),
 			},
 			PublishDiagnostics: &lsp.PublishDiagnosticsClientCapabilities{
-				RelatedInformation: boolPtr(true),
-				VersionSupport:     boolPtr(true),
+				RelatedInformation: new(true),
+				VersionSupport:     new(true),
 			},
 		},
 		Window: &lsp.WindowClientCapabilities{
-			WorkDoneProgress: boolPtr(true),
+			WorkDoneProgress: new(true),
 		},
 	}
 }
 
-func boolPtr(b bool) *bool { return &b }
-
 func dynamic() *lsp.DynamicRegistrationCapability {
-	return &lsp.DynamicRegistrationCapability{DynamicRegistration: boolPtr(true)}
+	return &lsp.DynamicRegistrationCapability{DynamicRegistration: new(true)}
 }

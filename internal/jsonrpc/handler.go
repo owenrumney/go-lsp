@@ -57,7 +57,7 @@ func (d *Dispatcher) HandleRequest(ctx context.Context, req *Request) *Response 
 	handler, ok := d.methods[req.Method]
 	if !ok {
 		if d.unknown == nil {
-			return NewErrorResponse(req.ID, NewError(CodeMethodNotFound, "method not found: "+req.Method))
+			return NewErrorResponse(req.ID, NewMethodNotFound(req.Method))
 		}
 		handler = func(ctx context.Context, params json.RawMessage) (any, error) {
 			return d.unknown(ctx, req.Method, params)
@@ -66,7 +66,10 @@ func (d *Dispatcher) HandleRequest(ctx context.Context, req *Request) *Response 
 
 	result, err := handler(ctx, req.Params)
 	if err != nil {
-		if respErr, ok := err.(*ResponseError); ok {
+		if respErr, ok := errors.AsType[*ResponseError](err); ok {
+			if err != error(respErr) {
+				respErr = &ResponseError{Code: respErr.Code, Message: err.Error(), Data: respErr.Data}
+			}
 			return NewErrorResponse(req.ID, respErr)
 		}
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

@@ -19,92 +19,37 @@ func TestGoldenJSONContracts(t *testing.T) {
 			name:     "initialize result",
 			filename: "initialize_result.json",
 			target:   &InitializeResult{},
-			assert: func(t *testing.T, v any) {
-				got := v.(*InitializeResult)
-				if got.ServerInfo == nil || got.ServerInfo.Name != "go-lsp-test" {
-					t.Fatalf("serverInfo = %+v", got.ServerInfo)
-				}
-				if got.Capabilities.PositionEncoding == nil || *got.Capabilities.PositionEncoding != PositionEncodingUTF16 {
-					t.Fatalf("positionEncoding = %v", got.Capabilities.PositionEncoding)
-				}
-				if got.Capabilities.CompletionProvider == nil || len(got.Capabilities.CompletionProvider.TriggerCharacters) != 1 {
-					t.Fatalf("completionProvider = %+v", got.Capabilities.CompletionProvider)
-				}
-			},
+			assert:   assertInitializeResult,
 		},
 		{
 			name:     "publish diagnostics",
 			filename: "publish_diagnostics.json",
 			target:   &PublishDiagnosticsParams{},
-			assert: func(t *testing.T, v any) {
-				got := v.(*PublishDiagnosticsParams)
-				if got.URI != "file:///workspace/main.go" || got.Version == nil || *got.Version != 7 {
-					t.Fatalf("params = %+v", got)
-				}
-				if len(got.Diagnostics) != 1 || got.Diagnostics[0].Code == nil || got.Diagnostics[0].Message != "unused value" {
-					t.Fatalf("diagnostics = %+v", got.Diagnostics)
-				}
-			},
+			assert:   assertPublishDiagnosticsParams,
 		},
 		{
 			name:     "completion list",
 			filename: "completion_list.json",
 			target:   &CompletionList{},
-			assert: func(t *testing.T, v any) {
-				got := v.(*CompletionList)
-				if got.IsIncomplete || len(got.Items) != 1 {
-					t.Fatalf("completion list = %+v", got)
-				}
-				if got.Items[0].Kind == nil || *got.Items[0].Kind != CompletionItemKindFunction {
-					t.Fatalf("completion item kind = %v", got.Items[0].Kind)
-				}
-			},
+			assert:   assertCompletionList,
 		},
 		{
 			name:     "code action",
 			filename: "code_action.json",
 			target:   &CodeAction{},
-			assert: func(t *testing.T, v any) {
-				got := v.(*CodeAction)
-				if got.Kind == nil || *got.Kind != CodeActionQuickFix {
-					t.Fatalf("kind = %v", got.Kind)
-				}
-				if got.Edit == nil || len(got.Edit.Changes["file:///workspace/main.go"]) != 1 {
-					t.Fatalf("edit = %+v", got.Edit)
-				}
-				if got.Command == nil || got.Command.Command != "go.test" {
-					t.Fatalf("command = %+v", got.Command)
-				}
-			},
+			assert:   assertCodeAction,
 		},
 		{
 			name:     "workspace edit",
 			filename: "workspace_edit.json",
 			target:   &WorkspaceEdit{},
-			assert: func(t *testing.T, v any) {
-				got := v.(*WorkspaceEdit)
-				if len(got.Changes) != 1 || len(got.DocumentChanges) != 1 {
-					t.Fatalf("workspace edit = %+v", got)
-				}
-				edit := got.DocumentChanges[0].TextDocumentEdit
-				if edit == nil {
-					t.Fatalf("document change = %+v, want TextDocumentEdit", got.DocumentChanges[0])
-				}
-				if edit.TextDocument.Version == nil || *edit.TextDocument.Version != 4 {
-					t.Fatalf("document version = %+v", edit.TextDocument.Version)
-				}
-			},
+			assert:   assertWorkspaceEdit,
 		},
 		{
 			name:     "semantic tokens",
 			filename: "semantic_tokens.json",
 			target:   &SemanticTokens{},
-			assert: func(t *testing.T, v any) {
-				got := v.(*SemanticTokens)
-				if got.ResultID != "tokens-2" || len(got.Data) != 10 {
-					t.Fatalf("semantic tokens = %+v", got)
-				}
-			},
+			assert:   assertSemanticTokens,
 		},
 	}
 
@@ -122,6 +67,79 @@ func TestGoldenJSONContracts(t *testing.T) {
 			}
 			assertJSONSemanticallyEqual(t, data, roundTrip)
 		})
+	}
+}
+
+func assertInitializeResult(t *testing.T, v any) {
+	t.Helper()
+	got := v.(*InitializeResult)
+	if got.ServerInfo == nil || got.ServerInfo.Name != "go-lsp-test" {
+		t.Fatalf("serverInfo = %+v", got.ServerInfo)
+	}
+	if got.Capabilities.PositionEncoding == nil || *got.Capabilities.PositionEncoding != PositionEncodingUTF16 {
+		t.Fatalf("positionEncoding = %v", got.Capabilities.PositionEncoding)
+	}
+	if got.Capabilities.CompletionProvider == nil || len(got.Capabilities.CompletionProvider.TriggerCharacters) != 1 {
+		t.Fatalf("completionProvider = %+v", got.Capabilities.CompletionProvider)
+	}
+}
+
+func assertPublishDiagnosticsParams(t *testing.T, v any) {
+	t.Helper()
+	got := v.(*PublishDiagnosticsParams)
+	if got.URI != "file:///workspace/main.go" || got.Version == nil || *got.Version != 7 {
+		t.Fatalf("params = %+v", got)
+	}
+	if len(got.Diagnostics) != 1 || got.Diagnostics[0].Code == nil || got.Diagnostics[0].Message != "unused value" {
+		t.Fatalf("diagnostics = %+v", got.Diagnostics)
+	}
+}
+
+func assertCompletionList(t *testing.T, v any) {
+	t.Helper()
+	got := v.(*CompletionList)
+	if got.IsIncomplete || len(got.Items) != 1 {
+		t.Fatalf("completion list = %+v", got)
+	}
+	if got.Items[0].Kind == nil || *got.Items[0].Kind != CompletionItemKindFunction {
+		t.Fatalf("completion item kind = %v", got.Items[0].Kind)
+	}
+}
+
+func assertCodeAction(t *testing.T, v any) {
+	t.Helper()
+	got := v.(*CodeAction)
+	if got.Kind == nil || *got.Kind != CodeActionQuickFix {
+		t.Fatalf("kind = %v", got.Kind)
+	}
+	if got.Edit == nil || len(got.Edit.Changes["file:///workspace/main.go"]) != 1 {
+		t.Fatalf("edit = %+v", got.Edit)
+	}
+	if got.Command == nil || got.Command.Command != "go.test" {
+		t.Fatalf("command = %+v", got.Command)
+	}
+}
+
+func assertWorkspaceEdit(t *testing.T, v any) {
+	t.Helper()
+	got := v.(*WorkspaceEdit)
+	if len(got.Changes) != 1 || len(got.DocumentChanges) != 1 {
+		t.Fatalf("workspace edit = %+v", got)
+	}
+	edit := got.DocumentChanges[0].TextDocumentEdit
+	if edit == nil {
+		t.Fatalf("document change = %+v, want TextDocumentEdit", got.DocumentChanges[0])
+	}
+	if edit.TextDocument.Version == nil || *edit.TextDocument.Version != 4 {
+		t.Fatalf("document version = %+v", edit.TextDocument.Version)
+	}
+}
+
+func assertSemanticTokens(t *testing.T, v any) {
+	t.Helper()
+	got := v.(*SemanticTokens)
+	if got.ResultID != "tokens-2" || len(got.Data) != 10 {
+		t.Fatalf("semantic tokens = %+v", got)
 	}
 }
 

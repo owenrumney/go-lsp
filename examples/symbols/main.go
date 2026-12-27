@@ -26,23 +26,6 @@ func (h *handler) Initialize(_ context.Context, _ *lsp.InitializeParams) (*lsp.I
 
 func (h *handler) Shutdown(_ context.Context) error { return nil }
 
-// TextDocumentSyncHandler
-
-func (h *handler) DidOpen(_ context.Context, params *lsp.DidOpenTextDocumentParams) error {
-	_, err := h.docs.Open(params)
-	return err
-}
-
-func (h *handler) DidChange(_ context.Context, params *lsp.DidChangeTextDocumentParams) error {
-	_, err := h.docs.Change(params)
-	return err
-}
-
-func (h *handler) DidClose(_ context.Context, params *lsp.DidCloseTextDocumentParams) error {
-	h.docs.Close(params)
-	return nil
-}
-
 // DocumentSymbolHandler
 
 func (h *handler) DocumentSymbol(_ context.Context, params *lsp.DocumentSymbolParams) ([]lsp.DocumentSymbol, error) {
@@ -106,22 +89,13 @@ func parseDocumentSymbols(text string) []lsp.DocumentSymbol {
 }
 
 func parseSymbols(uri lsp.DocumentURI, text string) []lsp.SymbolInformation {
-	var syms []lsp.SymbolInformation
-	for i, line := range strings.Split(text, "\n") {
-		name, kind, ok := matchLine(line)
-		if !ok {
-			continue
-		}
+	docSyms := parseDocumentSymbols(text)
+	syms := make([]lsp.SymbolInformation, 0, len(docSyms))
+	for _, sym := range docSyms {
 		syms = append(syms, lsp.SymbolInformation{
-			Name: name,
-			Kind: kind,
-			Location: lsp.Location{
-				URI: uri,
-				Range: lsp.Range{
-					Start: lsp.Position{Line: i, Character: 0},
-					End:   lsp.Position{Line: i, Character: len(line)},
-				},
-			},
+			Name:     sym.Name,
+			Kind:     sym.Kind,
+			Location: lsp.Location{URI: uri, Range: sym.Range},
 		})
 	}
 	return syms
@@ -143,7 +117,8 @@ func matchLine(line string) (name string, kind lsp.SymbolKind, ok bool) {
 }
 
 func main() {
-	srv := server.NewServer(&handler{docs: document.NewStore()})
+	h := &handler{docs: document.NewStore()}
+	srv := server.NewServer(h, server.WithDocumentStore(h.docs))
 	if err := srv.Run(context.Background(), server.RunStdio()); err != nil {
 		log.Fatal(err)
 	}

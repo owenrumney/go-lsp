@@ -26,8 +26,8 @@ type handler struct {
 func (h *handler) Initialize(_ context.Context, _ *lsp.InitializeParams) (*lsp.InitializeResult, error) {
 	return &lsp.InitializeResult{
 		Capabilities: lsp.ServerCapabilities{
-			HoverProvider:      boolPtr(true),
-			DefinitionProvider: boolPtr(true),
+			HoverProvider:      new(true),
+			DefinitionProvider: new(true),
 			CompletionProvider: &lsp.CompletionOptions{},
 		},
 		ServerInfo: &lsp.ServerInfo{Name: "toylang-env", Version: "0.1.0"},
@@ -133,18 +133,10 @@ func (h *handler) parseEntries(text string) []entry {
 
 // entryAtLine returns the entry on the given line, or nil.
 func (h *handler) entryAtLine(text string, line int) *entry {
-	lines := strings.Split(text, "\n")
-	if line < 0 || line >= len(lines) {
-		return nil
-	}
-	l := strings.TrimSpace(lines[line])
-	if idx := strings.Index(l, "="); idx > 0 {
-		e := entry{
-			key:   strings.TrimSpace(l[:idx]),
-			value: strings.TrimSpace(l[idx+1:]),
-			line:  line,
+	for _, e := range h.parseEntries(text) {
+		if e.line == line {
+			return &e
 		}
-		return &e
 	}
 	return nil
 }
@@ -173,8 +165,6 @@ func (h *handler) findDuplicates(text string) []lsp.Diagnostic {
 	}
 	return diags
 }
-
-func boolPtr(b bool) *bool { return &b }
 
 func main() {
 	h := &handler{docs: document.NewStore()}

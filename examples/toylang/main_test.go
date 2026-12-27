@@ -58,3 +58,9 @@ func TestToylangExample(t *testing.T) {
 		t.Fatalf("diagnostics = %+v", diags)
 	}
 }
+
+func TestEntryAtLineIgnoresComments(t *testing.T) {
+	if e := (&handler{}).entryAtLine("# KEY=1\nKEY=2", 0); e != nil {
+		t.Fatalf("entry = %+v, want nil for a comment", e)
+	}
+}

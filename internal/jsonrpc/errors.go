@@ -35,3 +35,7 @@ func (e *ResponseError) Error() string {
 func NewError(code int, message string) *ResponseError {
 	return &ResponseError{Code: code, Message: message}
 }
+
+func NewMethodNotFound(method string) *ResponseError {
+	return NewError(CodeMethodNotFound, "method not found: "+method)
+}

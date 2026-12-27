@@ -94,45 +94,40 @@ func TestBuildCapabilities317(t *testing.T) {
 }
 
 func TestLSP317Dispatch(t *testing.T) {
-	h := &lsp317Handler{}
-	c := startLifecycleServer(t, h)
+	t.Run("requests", func(t *testing.T) {
+		h := &lsp317Handler{}
+		c := startLifecycleServer(t, h)
+		c.callInto(1, "initialize", &lsp.InitializeParams{}, new(any))
 
-	if resp := c.call(1, "initialize", &lsp.InitializeParams{}); resp.Error != nil {
-		t.Fatalf("initialize failed: %v", resp.Error)
-	}
-
-	if resp := c.call(2, "workspace/symbol", &lsp.WorkspaceSymbolParams{Query: "s"}); resp.Error != nil {
-		t.Fatalf("workspace/symbol failed: %v", resp.Error)
-	}
-	if resp := c.call(3, "workspaceSymbol/resolve", &lsp.WorkspaceSymbol{Name: "sym"}); resp.Error != nil {
-		t.Fatalf("workspaceSymbol/resolve failed: %v", resp.Error)
-	}
-	if !h.resolved {
-		t.Error("expected ResolveWorkspaceSymbol to be called")
-	}
-
-	c.notify("workspace/didCreateFiles", &lsp.CreateFilesParams{
-		Files: []lsp.FileCreate{{URI: "file:///new.go"}},
-	})
-	c.notify("window/workDoneProgress/cancel", &lsp.WorkDoneProgressCancelParams{Token: lsp.ProgressToken(`"t"`)})
-	c.notify("notebookDocument/didOpen", &lsp.DidOpenNotebookDocumentParams{
-		NotebookDocument: lsp.NotebookDocument{URI: "file:///nb.ipynb", NotebookType: "jupyter-notebook", Version: 1},
+		c.callInto(2, "workspace/symbol", &lsp.WorkspaceSymbolParams{Query: "s"}, new(any))
+		c.callInto(3, "workspaceSymbol/resolve", &lsp.WorkspaceSymbol{Name: "sym"}, new(any))
+		if !h.resolved {
+			t.Error("expected ResolveWorkspaceSymbol to be called")
+		}
 	})
 
-	// The shutdown round-trip is the sync barrier for the notifications.
-	if resp := c.call(4, "shutdown", nil); resp.Error != nil {
-		t.Fatalf("shutdown failed: %v", resp.Error)
-	}
+	t.Run("notifications", func(t *testing.T) {
+		h := &lsp317Handler{}
+		c := startLifecycleServer(t, h)
+		c.callInto(1, "initialize", &lsp.InitializeParams{}, new(any))
 
-	if len(h.created) != 1 || h.created[0] != "file:///new.go" {
-		t.Errorf("didCreateFiles = %v", h.created)
-	}
-	if !h.cancelled {
-		t.Error("expected WorkDoneProgressCancel to be called")
-	}
-	if len(h.notebookOpens) != 1 || h.notebookOpens[0] != "file:///nb.ipynb" {
-		t.Errorf("notebook opens = %v", h.notebookOpens)
-	}
+		c.notify("workspace/didCreateFiles", &lsp.CreateFilesParams{
+			Files: []lsp.FileCreate{{URI: "file:///new.go"}},
+		})
+		c.notify("window/workDoneProgress/cancel", &lsp.WorkDoneProgressCancelParams{Token: lsp.ProgressToken(`"t"`)})
+		c.notify("notebookDocument/didOpen", &lsp.DidOpenNotebookDocumentParams{
+			NotebookDocument: lsp.NotebookDocument{URI: "file:///nb.ipynb", NotebookType: "jupyter-notebook", Version: 1},
+		})
+
+		// The shutdown round-trip is the sync barrier for the notifications.
+		c.callInto(2, "shutdown", nil, new(any))
+
+		assertItems(t, h.created, "file:///new.go")
+		assertItems(t, h.notebookOpens, "file:///nb.ipynb")
+		if !h.cancelled {
+			t.Error("expected WorkDoneProgressCancel to be called")
+		}
+	})
 }
 
 func TestInitializeAdvertisesNotebookSync(t *testing.T) {

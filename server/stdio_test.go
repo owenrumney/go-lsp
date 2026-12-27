@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"testing"
@@ -43,16 +42,9 @@ func runStdioHelper() {
 	os.Exit(0)
 }
 
-type pipePair struct {
-	io.Reader
-	io.Writer
-}
-
-func (pipePair) Close() error { return nil }
-
 type stdioServer struct {
-	cmd  *exec.Cmd
-	conn *jsonrpc.Conn
+	rawClient
+	cmd *exec.Cmd
 }
 
 func startStdioServer(t *testing.T) *stdioServer {
@@ -82,38 +74,8 @@ func startStdioServer(t *testing.T) *stdioServer {
 	})
 
 	return &stdioServer{
-		cmd:  cmd,
-		conn: jsonrpc.NewConn(pipePair{Reader: stdout, Writer: stdin}, jsonrpc.NewDispatcher()),
-	}
-}
-
-func (s *stdioServer) call(t *testing.T, id int64, method string, params any) {
-	t.Helper()
-	req, err := jsonrpc.NewRequest(jsonrpc.IntID(id), method, params)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.conn.WriteMessage(req); err != nil {
-		t.Fatal(err)
-	}
-	msg, err := s.conn.ReadMessage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, ok := msg.(*jsonrpc.Response)
-	if !ok || resp.Error != nil {
-		t.Fatalf("%s failed: %+v", method, msg)
-	}
-}
-
-func (s *stdioServer) notify(t *testing.T, method string) {
-	t.Helper()
-	notif, err := jsonrpc.NewNotification(method, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.conn.WriteMessage(notif); err != nil {
-		t.Fatal(err)
+		rawClient: rawClient{t: t, conn: jsonrpc.NewConn(pipeRWC{Reader: stdout, Writer: stdin}, jsonrpc.NewDispatcher())},
+		cmd:       cmd,
 	}
 }
 
@@ -135,9 +97,9 @@ func (s *stdioServer) assertExits(t *testing.T, within time.Duration) {
 
 func TestRunStdioExitsOnExitNotification(t *testing.T) {
 	s := startStdioServer(t)
-	s.call(t, 1, "initialize", &lsp.InitializeParams{})
-	s.call(t, 2, "shutdown", nil)
-	s.notify(t, "exit")
+	s.callInto(1, "initialize", &lsp.InitializeParams{}, new(any))
+	s.callInto(2, "shutdown", nil, new(any))
+	s.notify("exit", nil)
 	s.assertExits(t, 10*time.Second)
 }
 
@@ -145,7 +107,7 @@ func TestRunStdioExitsOnExitNotification(t *testing.T) {
 // stdin read, which requires StdRWC.Close to actually close os.Stdin.
 func TestRunStdioReturnsOnContextCancel(t *testing.T) {
 	s := startStdioServer(t)
-	s.call(t, 1, "initialize", &lsp.InitializeParams{})
-	s.notify(t, "test/stop")
+	s.callInto(1, "initialize", &lsp.InitializeParams{}, new(any))
+	s.notify("test/stop", nil)
 	s.assertExits(t, 10*time.Second)
 }

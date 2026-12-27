@@ -3,9 +3,7 @@ package debugui
 import (
 	"context"
 	"log/slog"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -19,91 +17,26 @@ type LogEntry struct {
 	Message   string    `json:"message"`
 }
 
-// LogSubscriber receives new log entries.
-type LogSubscriber func(LogEntry)
-
 // LogStore is a thread-safe ring buffer of log messages.
 type LogStore struct {
-	mu          sync.RWMutex
-	entries     []LogEntry
-	nextID      int
-	subscribers []LogSubscriber
+	*ring[LogEntry]
 }
 
 // NewLogStore creates a new LogStore.
 func NewLogStore() *LogStore {
-	return &LogStore{
-		entries: make([]LogEntry, 0, 256),
-	}
-}
-
-// Subscribe registers a callback for new log entries.
-func (s *LogStore) Subscribe(fn LogSubscriber) {
-	s.mu.Lock()
-	s.subscribers = append(s.subscribers, fn)
-	s.mu.Unlock()
+	return &LogStore{newRing[LogEntry](maxLogEntries)}
 }
 
 // Add stores a log entry and notifies subscribers.
 func (s *LogStore) Add(level, message string) {
-	e := LogEntry{
-		Timestamp: time.Now(),
-		Level:     level,
-		Message:   message,
-	}
-
-	s.mu.Lock()
-
-	e.ID = s.nextID
-	s.nextID++
-
-	if len(s.entries) < maxLogEntries {
-		s.entries = append(s.entries, e)
-	} else {
-		s.entries[e.ID%maxLogEntries] = e
-	}
-
-	subs := make([]LogSubscriber, len(s.subscribers))
-	copy(subs, s.subscribers)
-	s.mu.Unlock()
-
-	for _, fn := range subs {
-		fn(e)
-	}
-}
-
-// Clear removes all log entries.
-func (s *LogStore) Clear() {
-	s.mu.Lock()
-	s.entries = s.entries[:0]
-	s.nextID = 0
-	s.mu.Unlock()
-}
-
-// Entries returns a paginated slice of log entries.
-func (s *LogStore) Entries(offset, limit int) []LogEntry {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	n := len(s.entries)
-	if offset >= n {
-		return nil
-	}
-	end := min(offset+limit, n)
-	result := make([]LogEntry, end-offset)
-	copy(result, s.entries[offset:end])
-	return result
-}
-
-// All returns all stored log entries ordered by entry ID.
-func (s *LogStore) All() []LogEntry {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	result := make([]LogEntry, len(s.entries))
-	copy(result, s.entries)
-	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
-	return result
+	s.add(func(id int) LogEntry {
+		return LogEntry{
+			ID:        id,
+			Timestamp: time.Now(),
+			Level:     level,
+			Message:   message,
+		}
+	})
 }
 
 // Search returns log entries where the message contains the query substring.

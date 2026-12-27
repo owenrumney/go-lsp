@@ -2,11 +2,12 @@ package debugui
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
 	"sync"
+
+	"github.com/owenrumney/go-lsp/internal/jsonrpc"
 )
 
 // Tap wraps an io.ReadWriteCloser and intercepts Content-Length framed messages,
@@ -54,14 +55,20 @@ func (t *Tap) Close() error {
 }
 
 // extractMessages parses Content-Length framed messages from buf, sending complete
-// messages to the store. Incomplete data is left in buf for the next call.
+// messages to the store. Incomplete data stays in buf; an invalid frame is skipped.
 func (t *Tap) extractMessages(buf *bytes.Buffer, direction string) {
 	for {
 		data := buf.Bytes()
-		contentLen, headerEnd, ok := parseContentLength(data)
-		if !ok {
+		headers := bytes.NewBuffer(data)
+		contentLen, err := jsonrpc.ReadHeaders(headers)
+		if errors.Is(err, io.EOF) {
 			return
 		}
+		if err != nil {
+			skipInvalidFrame(buf, len(data)-headers.Len())
+			continue
+		}
+		headerEnd := len(data) - headers.Len()
 		totalLen := headerEnd + contentLen
 		if len(data) < totalLen {
 			return
@@ -74,32 +81,13 @@ func (t *Tap) extractMessages(buf *bytes.Buffer, direction string) {
 	}
 }
 
-// parseContentLength scans for "Content-Length: N\r\n\r\n" in data.
-// Returns the content length, the byte offset where the body starts, and whether parsing succeeded.
-func parseContentLength(data []byte) (contentLen int, headerEnd int, ok bool) {
-	// Find the end of headers (double CRLF).
-	idx := bytes.Index(data, []byte("\r\n\r\n"))
-	if idx < 0 {
-		return 0, 0, false
+// skipInvalidFrame advances buf to the next Content-Length header, or past the
+// consumed bytes if there is none.
+func skipInvalidFrame(buf *bytes.Buffer, consumed int) {
+	if i := bytes.Index(buf.Bytes()[1:], []byte("Content-Length:")); i >= 0 {
+		consumed = i + 1
 	}
-	headerEnd = idx + 4
-
-	// Parse headers.
-	headers := string(data[:idx])
-	for _, line := range strings.Split(headers, "\r\n") {
-		if val, found := strings.CutPrefix(line, "Content-Length:"); found {
-			val = strings.TrimSpace(val)
-			n, err := strconv.Atoi(val)
-			if err != nil {
-				return 0, 0, false
-			}
-			contentLen = n
-		}
-	}
-	if contentLen == 0 {
-		return 0, 0, false
-	}
-	return contentLen, headerEnd, true
+	buf.Next(consumed)
 }
 
 // FormatMessage wraps a JSON body in a Content-Length framed message.

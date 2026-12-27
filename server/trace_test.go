@@ -28,9 +28,9 @@ func TestExportDebugTraceUnavailable(t *testing.T) {
 
 func TestSaveDebugTrace(t *testing.T) {
 	s := NewServer(&mockHandler{})
-	s.recorder = debugui.NewRecorder()
+	s.debug.recorder = debugui.NewRecorder()
 
-	s.recorder.Store().Add("client→server", []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file:///Users/owen/project"}}`))
+	s.debug.recorder.Store().Add("client→server", []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootUri":"file:///Users/owen/project"}}`))
 
 	path := filepath.Join(t.TempDir(), "trace.json")
 	if err := s.SaveDebugTrace(path, TraceExportOptions{Pretty: true, RedactFilePaths: true}); err != nil {
@@ -76,7 +76,7 @@ func TestSaveDebugTrace(t *testing.T) {
 
 func TestSaveDebugTraceRejectsSymlinkTarget(t *testing.T) {
 	s := NewServer(&mockHandler{})
-	s.recorder = debugui.NewRecorder()
+	s.debug.recorder = debugui.NewRecorder()
 
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target.json")
@@ -97,7 +97,7 @@ func TestSaveDebugTraceRejectsSymlinkTarget(t *testing.T) {
 
 func TestSaveDebugTraceRejectsDirectoryTarget(t *testing.T) {
 	s := NewServer(&mockHandler{})
-	s.recorder = debugui.NewRecorder()
+	s.debug.recorder = debugui.NewRecorder()
 
 	err := s.SaveDebugTrace(t.TempDir(), TraceExportOptions{})
 	if !errors.Is(err, ErrInvalidDebugTracePath) {
@@ -153,7 +153,7 @@ func TestWithDebugCaptureEnablesTraceWithoutHTTP(t *testing.T) {
 
 	waitForStart(t, rw)
 
-	if s.debugUI != nil {
+	if s.debug.ui != nil {
 		t.Fatal("WithDebugCapture should not start the HTTP debug UI")
 	}
 	if _, err := s.ExportDebugTrace(TraceExportOptions{}); err != nil {
@@ -189,7 +189,7 @@ func TestWithDebugUIDegradesGracefullyOnBindFailure(t *testing.T) {
 
 	waitForStart(t, rw)
 
-	if s.debugUI != nil {
+	if s.debug.ui != nil {
 		t.Fatal("debugUI should be nil after bind failure")
 	}
 	if !bytes.Contains(logs.Bytes(), []byte("HTTP UI unavailable")) {

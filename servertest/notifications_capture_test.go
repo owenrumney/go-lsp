@@ -3,6 +3,8 @@ package servertest_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,5 +74,16 @@ func TestHarnessCapturesUntypedNotifications(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("Notifications() = %v, want a $/progress entry", h.Notifications())
+	}
+}
+
+func TestWaitTimeoutNamesWhatWasAwaited(t *testing.T) {
+	h := servertest.New(t, &cancelHandler{started: make(chan struct{})})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := h.WaitForNotification(ctx, "custom/event")
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "custom/event") {
+		t.Fatalf("err = %v, want context.Canceled naming custom/event", err)
 	}
 }

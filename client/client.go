@@ -159,10 +159,10 @@ func (c *Client) Close() error {
 		defer stop()
 
 		if _, callErr := c.conn.Call(ctx, "shutdown", nil); callErr != nil {
-			err = callErr
+			err = fmt.Errorf("client: close: %w", callErr)
 		}
 		if notifyErr := c.conn.Notify(ctx, "exit", nil); notifyErr != nil && err == nil {
-			err = notifyErr
+			err = fmt.Errorf("client: exit: %w", notifyErr)
 		}
 
 		select {
@@ -197,7 +197,11 @@ func (cfg *Config) applyDefaults() {
 
 func (c *Client) open(ctx context.Context, cfg Config) (io.ReadWriteCloser, error) {
 	if cfg.Transport != nil {
-		return cfg.Transport(ctx)
+		rwc, err := cfg.Transport(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("client: transport: %w", err)
+		}
+		return rwc, nil
 	}
 	if len(cfg.Command) == 0 {
 		return nil, errors.New("client: Config needs Command or Transport")
@@ -259,7 +263,7 @@ func (c *Client) initialize(ctx context.Context, cfg Config) error {
 
 	var result lsp.InitializeResult
 	if err := c.call(ctx, "initialize", params, &result); err != nil {
-		return fmt.Errorf("client: initialize: %w", err)
+		return err
 	}
 
 	c.caps = result.Capabilities
@@ -269,7 +273,10 @@ func (c *Client) initialize(ctx context.Context, cfg Config) error {
 		c.encoding = *result.Capabilities.PositionEncoding
 	}
 
-	return c.conn.Notify(ctx, "initialized", &lsp.InitializedParams{})
+	if err := c.conn.Notify(ctx, "initialized", &lsp.InitializedParams{}); err != nil {
+		return fmt.Errorf("client: initialized: %w", err)
+	}
+	return nil
 }
 
 func (c *Client) waitProcess() error {

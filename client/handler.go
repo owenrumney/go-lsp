@@ -60,61 +60,22 @@ func (NopHandler) Notification(_ string, _ json.RawMessage)    {}
 func (c *Client) dispatcher(h Handler) *jsonrpc.Dispatcher {
 	d := jsonrpc.NewDispatcher()
 
-	d.RegisterMethod("workspace/configuration", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		var params lsp.ConfigurationParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error())
-		}
+	registerRequest(d, "workspace/configuration", func(ctx context.Context, params *lsp.ConfigurationParams) ([]json.RawMessage, error) {
 		return h.Configuration(ctx, params.Items)
 	})
+	registerRequest(d, "workspace/applyEdit", h.ApplyEdit)
+	registerRequest(d, "window/showMessageRequest", h.ShowMessageRequest)
+	registerRequest(d, "window/showDocument", h.ShowDocument)
 
-	d.RegisterMethod("workspace/applyEdit", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		var params lsp.ApplyWorkspaceEditParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error())
-		}
-		return h.ApplyEdit(ctx, &params)
-	})
-
-	d.RegisterMethod("window/showMessageRequest", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		var params lsp.ShowMessageRequestParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error())
-		}
-		return h.ShowMessageRequest(ctx, &params)
-	})
-
-	d.RegisterMethod("window/showDocument", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		var params lsp.ShowDocumentParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error())
-		}
-		return h.ShowDocument(ctx, &params)
-	})
-
-	d.RegisterMethod("client/registerCapability", func(_ context.Context, raw json.RawMessage) (any, error) {
-		var params lsp.RegistrationParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error())
-		}
+	registerRequest(d, "client/registerCapability", func(_ context.Context, params *lsp.RegistrationParams) (any, error) {
 		c.registry.register(params.Registrations)
 		return nil, nil
 	})
-
-	d.RegisterMethod("client/unregisterCapability", func(_ context.Context, raw json.RawMessage) (any, error) {
-		var params lsp.UnregistrationParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error())
-		}
+	registerRequest(d, "client/unregisterCapability", func(_ context.Context, params *lsp.UnregistrationParams) (any, error) {
 		c.registry.unregister(params.Unregisterations)
 		return nil, nil
 	})
-
-	d.RegisterMethod("window/workDoneProgress/create", func(_ context.Context, raw json.RawMessage) (any, error) {
-		var params lsp.WorkDoneProgressCreateParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error())
-		}
+	registerRequest(d, "window/workDoneProgress/create", func(_ context.Context, params *lsp.WorkDoneProgressCreateParams) (any, error) {
 		c.ready.create(string(params.Token))
 		return nil, nil
 	})
@@ -132,41 +93,12 @@ func (c *Client) dispatcher(h Handler) *jsonrpc.Dispatcher {
 		})
 	}
 
-	d.RegisterNotification("textDocument/publishDiagnostics", func(_ context.Context, raw json.RawMessage) error {
-		var params lsp.PublishDiagnosticsParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil
-		}
-		h.Diagnostics(&params)
-		return nil
-	})
-
-	d.RegisterNotification("window/showMessage", func(_ context.Context, raw json.RawMessage) error {
-		var params lsp.ShowMessageParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil
-		}
-		h.ShowMessage(&params)
-		return nil
-	})
-
-	d.RegisterNotification("window/logMessage", func(_ context.Context, raw json.RawMessage) error {
-		var params lsp.LogMessageParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil
-		}
-		h.LogMessage(&params)
-		return nil
-	})
-
-	d.RegisterNotification("$/progress", func(_ context.Context, raw json.RawMessage) error {
-		var params lsp.ProgressParams
-		if err := json.Unmarshal(raw, &params); err != nil {
-			return nil
-		}
-		c.ready.observe(&params)
-		h.Progress(&params)
-		return nil
+	registerNotification(d, "textDocument/publishDiagnostics", h.Diagnostics)
+	registerNotification(d, "window/showMessage", h.ShowMessage)
+	registerNotification(d, "window/logMessage", h.LogMessage)
+	registerNotification(d, "$/progress", func(params *lsp.ProgressParams) {
+		c.ready.observe(params)
+		h.Progress(params)
 	})
 
 	d.SetUnknownNotificationHandler(func(_ context.Context, method string, raw json.RawMessage) error {
@@ -175,4 +107,25 @@ func (c *Client) dispatcher(h Handler) *jsonrpc.Dispatcher {
 	})
 
 	return d
+}
+
+func registerRequest[P, R any](d *jsonrpc.Dispatcher, method string, fn func(context.Context, *P) (R, error)) {
+	d.RegisterMethod(method, func(ctx context.Context, raw json.RawMessage) (any, error) {
+		var params P
+		if err := json.Unmarshal(raw, &params); err != nil {
+			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error())
+		}
+		return fn(ctx, &params)
+	})
+}
+
+// registerNotification drops notifications whose params do not decode.
+func registerNotification[P any](d *jsonrpc.Dispatcher, method string, fn func(*P)) {
+	d.RegisterNotification(method, func(_ context.Context, raw json.RawMessage) error {
+		var params P
+		if err := json.Unmarshal(raw, &params); err == nil {
+			fn(&params)
+		}
+		return nil
+	})
 }

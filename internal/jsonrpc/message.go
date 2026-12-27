@@ -87,6 +87,14 @@ type Response struct {
 	Error   *ResponseError  `json:"error,omitempty"`
 }
 
+// RawResult returns the undecoded result, or the response error if there is one.
+func (r *Response) RawResult() (json.RawMessage, error) {
+	if r.Error != nil {
+		return nil, r.Error
+	}
+	return r.Result, nil
+}
+
 // Notification is a JSON-RPC 2.0 notification (no ID).
 type Notification struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -96,13 +104,9 @@ type Notification struct {
 
 // NewRequest creates a request with the given method and params.
 func NewRequest(id ID, method string, params any) (*Request, error) {
-	var raw json.RawMessage
-	if params != nil {
-		b, err := json.Marshal(params)
-		if err != nil {
-			return nil, err
-		}
-		raw = b
+	raw, err := marshalParams(params)
+	if err != nil {
+		return nil, fmt.Errorf("jsonrpc: %s params: %w", method, err)
 	}
 	return &Request{JSONRPC: Version, ID: id, Method: method, Params: raw}, nil
 }
@@ -110,13 +114,12 @@ func NewRequest(id ID, method string, params any) (*Request, error) {
 // NewResponse creates a successful response; a nil result encodes as an
 // explicit null since the spec requires the result member.
 func NewResponse(id ID, result any) (*Response, error) {
-	raw := json.RawMessage("null")
-	if result != nil {
-		b, err := json.Marshal(result)
-		if err != nil {
-			return nil, err
-		}
-		raw = b
+	raw, err := marshalParams(result)
+	if err != nil {
+		return nil, fmt.Errorf("jsonrpc: result for request %s: %w", id, err)
+	}
+	if raw == nil {
+		raw = json.RawMessage("null")
 	}
 	return &Response{JSONRPC: Version, ID: id, Result: raw}, nil
 }
@@ -128,13 +131,9 @@ func NewErrorResponse(id ID, respErr *ResponseError) *Response {
 
 // NewNotification creates a notification.
 func NewNotification(method string, params any) (*Notification, error) {
-	var raw json.RawMessage
-	if params != nil {
-		b, err := json.Marshal(params)
-		if err != nil {
-			return nil, err
-		}
-		raw = b
+	raw, err := marshalParams(params)
+	if err != nil {
+		return nil, fmt.Errorf("jsonrpc: %s params: %w", method, err)
 	}
 	return &Notification{JSONRPC: Version, Method: method, Params: raw}, nil
 }
@@ -157,60 +156,85 @@ func DecodeMessage(data []byte) (any, error) {
 
 	var raw rawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrParse, err)
+		return nil, fmt.Errorf("%w: %w", ErrParse, err)
 	}
 
-	hasID := raw.ID != nil && string(*raw.ID) != "null"
-
-	// A null id decodes raw.ID to nil, indistinguishable from absent; probe
-	// with a non-pointer RawMessage, which preserves the literal null.
-	if raw.Method != nil && raw.ID == nil {
-		var probe struct {
-			ID json.RawMessage `json:"id"`
-		}
-		if err := json.Unmarshal(data, &probe); err == nil && string(probe.ID) == "null" {
-			return nil, fmt.Errorf("%w: request id must not be null", ErrInvalidMessage)
-		}
+	if raw.Method == nil {
+		return decodeResponse(raw)
 	}
-
-	// Response: no method. The ID may be null for ParseError responses.
-	if raw.Method == nil && (hasID || raw.Result != nil || raw.Error != nil) {
-		var id ID
-		if hasID {
-			if err := json.Unmarshal(*raw.ID, &id); err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrInvalidMessage, err)
-			}
-		}
-		return &Response{
-			JSONRPC: raw.JSONRPC,
-			ID:      id,
-			Result:  raw.Result,
-			Error:   raw.Error,
-		}, nil
+	if raw.ID != nil {
+		return decodeRequest(raw)
 	}
-
-	// Request: has ID and method
-	if hasID && raw.Method != nil {
-		var id ID
-		if err := json.Unmarshal(*raw.ID, &id); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidMessage, err)
-		}
-		return &Request{
-			JSONRPC: raw.JSONRPC,
-			ID:      id,
-			Method:  *raw.Method,
-			Params:  raw.Params,
-		}, nil
+	if hasNullID(data) {
+		return nil, fmt.Errorf("%w: request id must not be null", ErrInvalidMessage)
 	}
+	return &Notification{
+		JSONRPC: raw.JSONRPC,
+		Method:  *raw.Method,
+		Params:  raw.Params,
+	}, nil
+}
 
-	// Notification: has method but no ID
-	if raw.Method != nil {
-		return &Notification{
-			JSONRPC: raw.JSONRPC,
-			Method:  *raw.Method,
-			Params:  raw.Params,
-		}, nil
+// IsNull reports whether raw is empty or a JSON null.
+func IsNull(raw json.RawMessage) bool {
+	return len(raw) == 0 || string(raw) == "null"
+}
+
+// marshalParams returns nil for nil params.
+func marshalParams(v any) (json.RawMessage, error) {
+	if v == nil {
+		return nil, nil
 	}
+	return json.Marshal(v)
+}
 
-	return nil, fmt.Errorf("%w: cannot determine message type", ErrInvalidMessage)
+func decodeRequest(raw rawMessage) (any, error) {
+	id, err := decodeID(raw.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &Request{
+		JSONRPC: raw.JSONRPC,
+		ID:      id,
+		Method:  *raw.Method,
+		Params:  raw.Params,
+	}, nil
+}
+
+func decodeResponse(raw rawMessage) (any, error) {
+	if raw.ID == nil && raw.Result == nil && raw.Error == nil {
+		return nil, fmt.Errorf("%w: cannot determine message type", ErrInvalidMessage)
+	}
+	id, err := decodeID(raw.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &Response{
+		JSONRPC: raw.JSONRPC,
+		ID:      id,
+		Result:  raw.Result,
+		Error:   raw.Error,
+	}, nil
+}
+
+// decodeID returns the zero ID when raw is nil, as in ParseError responses.
+func decodeID(raw *json.RawMessage) (ID, error) {
+	var id ID
+	if raw == nil {
+		return id, nil
+	}
+	if err := json.Unmarshal(*raw, &id); err != nil {
+		return ID{}, fmt.Errorf("%w: %w", ErrInvalidMessage, err)
+	}
+	return id, nil
+}
+
+// hasNullID tells an explicit null id from an absent one; rawMessage decodes
+// both to a nil pointer.
+func hasNullID(data []byte) bool {
+	var probe struct {
+		ID json.RawMessage `json:"id"`
+	}
+	err := json.Unmarshal(data, &probe)
+	return err == nil && string(probe.ID) == "null"
 }

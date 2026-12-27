@@ -28,11 +28,11 @@ func (h *testHandler) Initialize(_ context.Context, _ *lsp.InitializeParams) (*l
 	return &lsp.InitializeResult{
 		Capabilities: lsp.ServerCapabilities{
 			TextDocumentSync: &lsp.TextDocumentSyncOptions{
-				OpenClose: boolPtr(true),
+				OpenClose: new(true),
 				Change:    lsp.SyncFull,
-				Save:      &lsp.SaveOptions{IncludeText: boolPtr(true)},
+				Save:      &lsp.SaveOptions{IncludeText: new(true)},
 			},
-			HoverProvider:      boolPtr(true),
+			HoverProvider:      new(true),
 			CompletionProvider: &lsp.CompletionOptions{},
 		},
 		ServerInfo: &lsp.ServerInfo{Name: "test-server", Version: "0.1.0"},
@@ -115,139 +115,24 @@ func (h *testHandler) Completion(_ context.Context, _ *lsp.CompletionParams) (*l
 	}, nil
 }
 
-func boolPtr(b bool) *bool { return &b }
+func noError(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestHarness(t *testing.T) {
 	tests := []struct {
 		name string
 		fn   func(t *testing.T, h *servertest.Harness)
 	}{
-		{
-			name: "initialize returns capabilities",
-			fn: func(t *testing.T, h *servertest.Harness) {
-				if h.InitResult == nil {
-					t.Fatal("InitResult is nil")
-				}
-				if h.InitResult.ServerInfo == nil || h.InitResult.ServerInfo.Name != "test-server" {
-					t.Fatalf("unexpected server name: %+v", h.InitResult.ServerInfo)
-				}
-				if h.InitResult.Capabilities.HoverProvider == nil || !*h.InitResult.Capabilities.HoverProvider {
-					t.Fatal("expected hover provider capability")
-				}
-			},
-		},
-		{
-			name: "didOpen and hover",
-			fn: func(t *testing.T, h *servertest.Harness) {
-				uri := lsp.DocumentURI("file:///test.txt")
-				if err := h.DidOpen(uri, "plaintext", "first line\nsecond line"); err != nil {
-					t.Fatal(err)
-				}
-
-				hover, err := h.Hover(uri, 0, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if hover == nil {
-					t.Fatal("hover is nil")
-				}
-				if !strings.Contains(hover.Contents.Value(), "first line") {
-					t.Fatalf("unexpected hover content: %s", hover.Contents.Value())
-				}
-			},
-		},
-		{
-			name: "didSave publishes diagnostics",
-			fn: func(t *testing.T, h *servertest.Harness) {
-				uri := lsp.DocumentURI("file:///test.txt")
-				if err := h.DidOpen(uri, "plaintext", "ERROR bad line\ngood line"); err != nil {
-					t.Fatal(err)
-				}
-				if err := h.DidSave(uri); err != nil {
-					t.Fatal(err)
-				}
-
-				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-				defer cancel()
-
-				diags, err := h.WaitForDiagnostics(ctx, uri)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(diags) != 1 {
-					t.Fatalf("expected 1 diagnostic, got %d", len(diags))
-				}
-				if !strings.Contains(diags[0].Message, "error on line 1") {
-					t.Fatalf("unexpected diagnostic message: %s", diags[0].Message)
-				}
-			},
-		},
-		{
-			name: "didClose",
-			fn: func(t *testing.T, h *servertest.Harness) {
-				uri := lsp.DocumentURI("file:///test.txt")
-				if err := h.DidOpen(uri, "plaintext", "content"); err != nil {
-					t.Fatal(err)
-				}
-				if err := h.DidClose(uri); err != nil {
-					t.Fatal(err)
-				}
-				// Hover on a closed doc should return nil.
-				hover, err := h.Hover(uri, 0, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if hover != nil {
-					t.Fatal("expected nil hover after close")
-				}
-			},
-		},
-		{
-			name: "completion returns items",
-			fn: func(t *testing.T, h *servertest.Harness) {
-				uri := lsp.DocumentURI("file:///test.txt")
-				if err := h.DidOpen(uri, "plaintext", ""); err != nil {
-					t.Fatal(err)
-				}
-
-				list, err := h.Completion(uri, 0, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if list == nil {
-					t.Fatal("completion list is nil")
-				}
-				if len(list.Items) != 2 {
-					t.Fatalf("expected 2 items, got %d", len(list.Items))
-				}
-				if list.Items[0].Label != "hello" {
-					t.Fatalf("unexpected first item: %s", list.Items[0].Label)
-				}
-			},
-		},
-		{
-			name: "didChange updates content",
-			fn: func(t *testing.T, h *servertest.Harness) {
-				uri := lsp.DocumentURI("file:///test.txt")
-				if err := h.DidOpen(uri, "plaintext", "original"); err != nil {
-					t.Fatal(err)
-				}
-				if err := h.DidChange(uri, 2, "updated content"); err != nil {
-					t.Fatal(err)
-				}
-
-				hover, err := h.Hover(uri, 0, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if hover == nil {
-					t.Fatal("hover is nil after change")
-				}
-				if !strings.Contains(hover.Contents.Value(), "updated content") {
-					t.Fatalf("hover should reflect updated content: %s", hover.Contents.Value())
-				}
-			},
-		},
+		{"initialize returns capabilities", testInitializeCapabilities},
+		{"didOpen and hover", testHoverAfterOpen},
+		{"didSave publishes diagnostics", testDiagnosticsOnSave},
+		{"didClose", testHoverAfterClose},
+		{"completion returns items", testCompletionItems},
+		{"didChange updates content", testHoverAfterChange},
 		{
 			name: "cleanup runs without error",
 			fn: func(_ *testing.T, _ *servertest.Harness) {
@@ -263,5 +148,93 @@ func TestHarness(t *testing.T) {
 			h := servertest.New(t, handler)
 			tt.fn(t, h)
 		})
+	}
+}
+
+func testInitializeCapabilities(t *testing.T, h *servertest.Harness) {
+	if h.InitResult == nil {
+		t.Fatal("InitResult is nil")
+	}
+	if h.InitResult.ServerInfo == nil || h.InitResult.ServerInfo.Name != "test-server" {
+		t.Fatalf("unexpected server name: %+v", h.InitResult.ServerInfo)
+	}
+	if h.InitResult.Capabilities.HoverProvider == nil || !*h.InitResult.Capabilities.HoverProvider {
+		t.Fatal("expected hover provider capability")
+	}
+}
+
+func testHoverAfterOpen(t *testing.T, h *servertest.Harness) {
+	uri := lsp.DocumentURI("file:///test.txt")
+	noError(t, h.DidOpen(uri, "plaintext", "first line\nsecond line"))
+
+	hover, err := h.Hover(uri, 0, 0)
+	noError(t, err)
+	if hover == nil {
+		t.Fatal("hover is nil")
+	}
+	if !strings.Contains(hover.Contents.Value(), "first line") {
+		t.Fatalf("unexpected hover content: %s", hover.Contents.Value())
+	}
+}
+
+func testDiagnosticsOnSave(t *testing.T, h *servertest.Harness) {
+	uri := lsp.DocumentURI("file:///test.txt")
+	noError(t, h.DidOpen(uri, "plaintext", "ERROR bad line\ngood line"))
+	noError(t, h.DidSave(uri))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	diags, err := h.WaitForDiagnostics(ctx, uri)
+	noError(t, err)
+	if len(diags) != 1 {
+		t.Fatalf("expected 1 diagnostic, got %d", len(diags))
+	}
+	if !strings.Contains(diags[0].Message, "error on line 1") {
+		t.Fatalf("unexpected diagnostic message: %s", diags[0].Message)
+	}
+}
+
+func testHoverAfterClose(t *testing.T, h *servertest.Harness) {
+	uri := lsp.DocumentURI("file:///test.txt")
+	noError(t, h.DidOpen(uri, "plaintext", "content"))
+	noError(t, h.DidClose(uri))
+
+	hover, err := h.Hover(uri, 0, 0)
+	noError(t, err)
+	if hover != nil {
+		t.Fatal("expected nil hover after close")
+	}
+}
+
+func testCompletionItems(t *testing.T, h *servertest.Harness) {
+	uri := lsp.DocumentURI("file:///test.txt")
+	noError(t, h.DidOpen(uri, "plaintext", ""))
+
+	list, err := h.Completion(uri, 0, 0)
+	noError(t, err)
+	if list == nil {
+		t.Fatal("completion list is nil")
+	}
+	if len(list.Items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(list.Items))
+	}
+	if list.Items[0].Label != "hello" {
+		t.Fatalf("unexpected first item: %s", list.Items[0].Label)
+	}
+}
+
+func testHoverAfterChange(t *testing.T, h *servertest.Harness) {
+	uri := lsp.DocumentURI("file:///test.txt")
+	noError(t, h.DidOpen(uri, "plaintext", "original"))
+	noError(t, h.DidChange(uri, 2, "updated content"))
+
+	hover, err := h.Hover(uri, 0, 0)
+	noError(t, err)
+	if hover == nil {
+		t.Fatal("hover is nil after change")
+	}
+	if !strings.Contains(hover.Contents.Value(), "updated content") {
+		t.Fatalf("hover should reflect updated content: %s", hover.Contents.Value())
 	}
 }

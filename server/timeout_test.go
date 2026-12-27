@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"io"
 	"testing"
 	"time"
 
@@ -34,39 +33,10 @@ func (h *slowHoverHandler) Hover(ctx context.Context, _ *lsp.HoverParams) (*lsp.
 }
 
 func TestRequestTimeout(t *testing.T) {
-	clientReader, serverWriter := io.Pipe()
-	serverReader, clientWriter := io.Pipe()
+	c := startLifecycleServer(t, &slowHoverHandler{delay: 2 * time.Second}, WithRequestTimeout(50*time.Millisecond))
+	c.callInto(1, "initialize", &lsp.InitializeParams{}, new(any))
 
-	h := &slowHoverHandler{delay: 2 * time.Second}
-	s := NewServer(h, WithRequestTimeout(50*time.Millisecond))
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	go func() {
-		_ = s.Run(ctx, pipeRWC{Reader: serverReader, Writer: serverWriter})
-	}()
-
-	clientConn := jsonrpc.NewConn(pipeRWC{Reader: clientReader, Writer: clientWriter}, jsonrpc.NewDispatcher())
-
-	// Initialize first.
-	req, _ := jsonrpc.NewRequest(jsonrpc.IntID(1), "initialize", lsp.InitializeParams{})
-	_ = clientConn.WriteMessage(req)
-	_, _ = clientConn.ReadMessage()
-
-	// Send hover request — should timeout.
-	hoverReq, _ := jsonrpc.NewRequest(jsonrpc.IntID(2), "textDocument/hover", lsp.HoverParams{})
-	_ = clientConn.WriteMessage(hoverReq)
-
-	msg, err := clientConn.ReadMessage()
-	if err != nil {
-		t.Fatalf("failed to read response: %v", err)
-	}
-
-	resp, ok := msg.(*jsonrpc.Response)
-	if !ok {
-		t.Fatalf("expected Response, got %T", msg)
-	}
+	resp := c.call(2, "textDocument/hover", &lsp.HoverParams{})
 	if resp.Error == nil {
 		t.Fatal("expected error response due to timeout")
 	}
@@ -76,40 +46,7 @@ func TestRequestTimeout(t *testing.T) {
 }
 
 func TestNoTimeoutByDefault(t *testing.T) {
-	clientReader, serverWriter := io.Pipe()
-	serverReader, clientWriter := io.Pipe()
-
-	h := &slowHoverHandler{delay: 50 * time.Millisecond}
-	s := NewServer(h) // no timeout
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	go func() {
-		_ = s.Run(ctx, pipeRWC{Reader: serverReader, Writer: serverWriter})
-	}()
-
-	clientConn := jsonrpc.NewConn(pipeRWC{Reader: clientReader, Writer: clientWriter}, jsonrpc.NewDispatcher())
-
-	// Initialize first.
-	req, _ := jsonrpc.NewRequest(jsonrpc.IntID(1), "initialize", lsp.InitializeParams{})
-	_ = clientConn.WriteMessage(req)
-	_, _ = clientConn.ReadMessage()
-
-	// Send hover — should succeed.
-	hoverReq, _ := jsonrpc.NewRequest(jsonrpc.IntID(2), "textDocument/hover", lsp.HoverParams{})
-	_ = clientConn.WriteMessage(hoverReq)
-
-	msg, err := clientConn.ReadMessage()
-	if err != nil {
-		t.Fatalf("failed to read response: %v", err)
-	}
-
-	resp, ok := msg.(*jsonrpc.Response)
-	if !ok {
-		t.Fatalf("expected Response, got %T", msg)
-	}
-	if resp.Error != nil {
-		t.Fatalf("expected success, got error: %s", resp.Error.Message)
-	}
+	c := startLifecycleServer(t, &slowHoverHandler{delay: 50 * time.Millisecond})
+	c.callInto(1, "initialize", &lsp.InitializeParams{}, new(any))
+	c.callInto(2, "textDocument/hover", &lsp.HoverParams{}, new(any))
 }

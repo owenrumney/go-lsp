@@ -131,11 +131,11 @@ func (d *Document) ApplyChange(change lsp.TextDocumentContentChangeEvent, versio
 func (d *Document) offsetRange(r lsp.Range) (int, int, error) {
 	start, err := d.offsetAt(r.Start)
 	if err != nil {
-		return 0, 0, fmt.Errorf("%w: start: %v", ErrInvalidRange, err)
+		return 0, 0, fmt.Errorf("%w: start: %w", ErrInvalidRange, err)
 	}
 	end, err := d.offsetAt(r.End)
 	if err != nil {
-		return 0, 0, fmt.Errorf("%w: end: %v", ErrInvalidRange, err)
+		return 0, 0, fmt.Errorf("%w: end: %w", ErrInvalidRange, err)
 	}
 	if start > end {
 		return 0, 0, fmt.Errorf("%w: start after end", ErrInvalidRange)

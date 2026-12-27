@@ -2,7 +2,9 @@ package servertest
 
 import (
 	"encoding/json"
+	"fmt"
 
+	"github.com/owenrumney/go-lsp/internal/jsonrpc"
 	"github.com/owenrumney/go-lsp/lsp"
 )
 
@@ -76,20 +78,14 @@ func (h *Harness) SetTrace(value lsp.TraceValue) error {
 // Hover sends a textDocument/hover request.
 func (h *Harness) Hover(uri lsp.DocumentURI, line, char int) (*lsp.Hover, error) {
 	return callPtr[lsp.Hover](h, "textDocument/hover", &lsp.HoverParams{
-		TextDocumentPositionParams: lsp.TextDocumentPositionParams{
-			TextDocument: lsp.TextDocumentIdentifier{URI: uri},
-			Position:     lsp.Position{Line: line, Character: char},
-		},
+		TextDocumentPositionParams: textDocumentPosition(uri, line, char),
 	})
 }
 
 // Completion sends a textDocument/completion request.
 func (h *Harness) Completion(uri lsp.DocumentURI, line, char int) (*lsp.CompletionList, error) {
 	return callPtr[lsp.CompletionList](h, "textDocument/completion", &lsp.CompletionParams{
-		TextDocumentPositionParams: lsp.TextDocumentPositionParams{
-			TextDocument: lsp.TextDocumentIdentifier{URI: uri},
-			Position:     lsp.Position{Line: line, Character: char},
-		},
+		TextDocumentPositionParams: textDocumentPosition(uri, line, char),
 	})
 }
 
@@ -426,31 +422,20 @@ func defaultFormattingOptions() lsp.FormattingOptions {
 }
 
 func callPtr[T any](h *Harness, method string, params any) (*T, error) {
-	result, err := h.conn.call(h.ctx, method, params)
-	if err != nil {
-		return nil, err
-	}
-	if string(result) == "null" {
-		return nil, nil
-	}
-	var value T
-	if err := json.Unmarshal(result, &value); err != nil {
-		return nil, err
-	}
-	return &value, nil
+	return callValue[*T](h, method, params)
 }
 
 func callValue[T any](h *Harness, method string, params any) (T, error) {
-	var value T
+	var value, zero T
 	result, err := h.conn.call(h.ctx, method, params)
 	if err != nil {
-		return value, err
+		return zero, err
 	}
-	if string(result) == "null" {
-		return value, nil
+	if jsonrpc.IsNull(result) {
+		return zero, nil
 	}
 	if err := json.Unmarshal(result, &value); err != nil {
-		return value, err
+		return zero, fmt.Errorf("%s: %w", method, err)
 	}
 	return value, nil
 }

@@ -3,6 +3,7 @@ package servertest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 
 	"github.com/owenrumney/go-lsp/internal/jsonrpc"
@@ -11,6 +12,7 @@ import (
 // PendingCall is an in-flight JSON-RPC request sent by a harness.
 type PendingCall struct {
 	pending *jsonrpc.Pending
+	method  string
 }
 
 // rpcConn adapts jsonrpc.Conn to the harness, which works in raw JSON results
@@ -35,7 +37,7 @@ func (c *PendingCall) Wait(ctx context.Context) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rawResult(resp)
+	return rawResult(c.method, resp)
 }
 
 func (c *rpcConn) serve(ctx context.Context) error {
@@ -47,7 +49,7 @@ func (c *rpcConn) call(ctx context.Context, method string, params any) (json.Raw
 	if err != nil {
 		return nil, err
 	}
-	return rawResult(resp)
+	return rawResult(method, resp)
 }
 
 func (c *rpcConn) startCall(method string, params any) (*PendingCall, error) {
@@ -55,16 +57,17 @@ func (c *rpcConn) startCall(method string, params any) (*PendingCall, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &PendingCall{pending: p}, nil
+	return &PendingCall{pending: p, method: method}, nil
 }
 
 func (c *rpcConn) notify(ctx context.Context, method string, params any) error {
 	return c.conn.Notify(ctx, method, params)
 }
 
-func rawResult(resp *jsonrpc.Response) (json.RawMessage, error) {
-	if resp.Error != nil {
-		return nil, resp.Error
+func rawResult(method string, resp *jsonrpc.Response) (json.RawMessage, error) {
+	raw, err := resp.RawResult()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", method, err)
 	}
-	return resp.Result, nil
+	return raw, nil
 }

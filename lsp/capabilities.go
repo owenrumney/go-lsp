@@ -609,6 +609,7 @@ type SemanticTokensRequestsCapabilities struct {
 }
 
 // UnmarshalJSON accepts both the boolean and object forms for "range" and "full" per the LSP spec.
+// A literal false decodes to nil.
 func (s *SemanticTokensRequestsCapabilities) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Range json.RawMessage `json:"range"`
@@ -618,7 +619,7 @@ func (s *SemanticTokensRequestsCapabilities) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	s.Range = semanticTokensRangeFromJSON(raw.Range)
+	s.Range = providerBool(raw.Range)
 
 	full, err := semanticTokensFullFromJSON(raw.Full)
 	if err != nil {
@@ -841,7 +842,7 @@ func (w *WorkspaceFoldersServerCapabilities) UnmarshalJSON(data []byte) error {
 	*w = WorkspaceFoldersServerCapabilities(shadow.plain)
 
 	raw := shadow.ChangeNotifications
-	if len(raw) == 0 || string(raw) == "null" {
+	if isNull(raw) {
 		return nil
 	}
 
@@ -1033,21 +1034,13 @@ type CodeActionOptions struct {
 func (o *CodeActionOptions) Enabled() bool { return o != nil && !o.disabled }
 
 func (o *CodeActionOptions) UnmarshalJSON(data []byte) error {
-	var b bool
-	if err := json.Unmarshal(data, &b); err == nil {
-		*o = CodeActionOptions{disabled: !b}
-		return nil
-	}
 	type alias CodeActionOptions
-	return json.Unmarshal(data, (*alias)(o))
+	return decodeBoolOr(data, (*alias)(o), &o.disabled)
 }
 
 func (o CodeActionOptions) MarshalJSON() ([]byte, error) {
-	if o.disabled {
-		return []byte("false"), nil
-	}
 	type alias CodeActionOptions
-	return json.Marshal(alias(o))
+	return encodeFalseOr(alias(o), o.disabled)
 }
 
 // CodeLensOptions holds the provider options of a [CodeLensRequest].
@@ -1082,21 +1075,13 @@ type DocumentSymbolOptions struct {
 func (o *DocumentSymbolOptions) Enabled() bool { return o != nil && !o.disabled }
 
 func (o *DocumentSymbolOptions) UnmarshalJSON(data []byte) error {
-	var b bool
-	if err := json.Unmarshal(data, &b); err == nil {
-		*o = DocumentSymbolOptions{disabled: !b}
-		return nil
-	}
 	type alias DocumentSymbolOptions
-	return json.Unmarshal(data, (*alias)(o))
+	return decodeBoolOr(data, (*alias)(o), &o.disabled)
 }
 
 func (o DocumentSymbolOptions) MarshalJSON() ([]byte, error) {
-	if o.disabled {
-		return []byte("false"), nil
-	}
 	type alias DocumentSymbolOptions
-	return json.Marshal(alias(o))
+	return encodeFalseOr(alias(o), o.disabled)
 }
 
 // WorkspaceSymbolOptions holds workspace symbol provider options. The spec
@@ -1115,21 +1100,13 @@ type WorkspaceSymbolOptions struct {
 func (o *WorkspaceSymbolOptions) Enabled() bool { return o != nil && !o.disabled }
 
 func (o *WorkspaceSymbolOptions) UnmarshalJSON(data []byte) error {
-	var b bool
-	if err := json.Unmarshal(data, &b); err == nil {
-		*o = WorkspaceSymbolOptions{disabled: !b}
-		return nil
-	}
 	type alias WorkspaceSymbolOptions
-	return json.Unmarshal(data, (*alias)(o))
+	return decodeBoolOr(data, (*alias)(o), &o.disabled)
 }
 
 func (o WorkspaceSymbolOptions) MarshalJSON() ([]byte, error) {
-	if o.disabled {
-		return []byte("false"), nil
-	}
 	type alias WorkspaceSymbolOptions
-	return json.Marshal(alias(o))
+	return encodeFalseOr(alias(o), o.disabled)
 }
 
 // DocumentOnTypeFormattingOptions holds the provider options for a [DocumentOnTypeFormattingRequest].
@@ -1156,21 +1133,13 @@ type RenameOptions struct {
 func (o *RenameOptions) Enabled() bool { return o != nil && !o.disabled }
 
 func (o *RenameOptions) UnmarshalJSON(data []byte) error {
-	var b bool
-	if err := json.Unmarshal(data, &b); err == nil {
-		*o = RenameOptions{disabled: !b}
-		return nil
-	}
 	type alias RenameOptions
-	return json.Unmarshal(data, (*alias)(o))
+	return decodeBoolOr(data, (*alias)(o), &o.disabled)
 }
 
 func (o RenameOptions) MarshalJSON() ([]byte, error) {
-	if o.disabled {
-		return []byte("false"), nil
-	}
 	type alias RenameOptions
-	return json.Marshal(alias(o))
+	return encodeFalseOr(alias(o), o.disabled)
 }
 
 // ExecuteCommandOptions holds the server capabilities for a [ExecuteCommandRequest].

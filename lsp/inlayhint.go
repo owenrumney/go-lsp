@@ -112,21 +112,13 @@ type InlayHintOptions struct {
 func (o *InlayHintOptions) Enabled() bool { return o != nil && !o.disabled }
 
 func (o *InlayHintOptions) UnmarshalJSON(data []byte) error {
-	var b bool
-	if err := json.Unmarshal(data, &b); err == nil {
-		*o = InlayHintOptions{disabled: !b}
-		return nil
-	}
 	type alias InlayHintOptions
-	return json.Unmarshal(data, (*alias)(o))
+	return decodeBoolOr(data, (*alias)(o), &o.disabled)
 }
 
 func (o InlayHintOptions) MarshalJSON() ([]byte, error) {
-	if o.disabled {
-		return []byte("false"), nil
-	}
 	type alias InlayHintOptions
-	return json.Marshal(alias(o))
+	return encodeFalseOr(alias(o), o.disabled)
 }
 
 // InlayHintClientCapabilities declares client support for inlay-hint requests.

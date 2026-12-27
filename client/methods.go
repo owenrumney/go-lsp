@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/owenrumney/go-lsp/internal/jsonrpc"
 	"github.com/owenrumney/go-lsp/lsp"
 )
 
@@ -76,7 +77,7 @@ func (c *Client) Completion(ctx context.Context, uri lsp.DocumentURI, pos lsp.Po
 	raw, err := c.callRaw(ctx, "textDocument/completion", &lsp.CompletionParams{
 		TextDocumentPositionParams: textDocumentPosition(uri, pos),
 	})
-	if err != nil || isNull(raw) {
+	if err != nil || jsonrpc.IsNull(raw) {
 		return nil, err
 	}
 
@@ -185,11 +186,8 @@ func (c *Client) Notify(ctx context.Context, method string, params any) error {
 }
 
 func (c *Client) locations(ctx context.Context, method string, uri lsp.DocumentURI, pos lsp.Position) ([]lsp.Location, error) {
-	raw, err := c.callRaw(ctx, method, &lsp.TextDocumentPositionParams{
-		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
-		Position:     pos,
-	})
-	if err != nil || isNull(raw) {
+	raw, err := c.callRaw(ctx, method, textDocumentPosition(uri, pos))
+	if err != nil || jsonrpc.IsNull(raw) {
 		return nil, err
 	}
 
@@ -207,7 +205,7 @@ func (c *Client) locations(ctx context.Context, method string, uri lsp.DocumentU
 
 func (c *Client) call(ctx context.Context, method string, params, out any) error {
 	raw, err := c.callRaw(ctx, method, params)
-	if err != nil || out == nil || isNull(raw) {
+	if err != nil || out == nil || jsonrpc.IsNull(raw) {
 		return err
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
@@ -219,16 +217,13 @@ func (c *Client) call(ctx context.Context, method string, params, out any) error
 func (c *Client) callRaw(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	resp, err := c.conn.Call(ctx, method, params)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("client: %w", err)
 	}
-	if resp.Error != nil {
-		return nil, resp.Error
+	raw, err := resp.RawResult()
+	if err != nil {
+		return nil, fmt.Errorf("client: %s: %w", method, err)
 	}
-	return resp.Result, nil
-}
-
-func isNull(raw json.RawMessage) bool {
-	return len(raw) == 0 || string(raw) == "null"
+	return raw, nil
 }
 
 func textDocumentPosition(uri lsp.DocumentURI, pos lsp.Position) lsp.TextDocumentPositionParams {

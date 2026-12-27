@@ -102,7 +102,7 @@ func run(serverCmd, file string, line, char int) error {
 	}
 
 	if err := c.DidOpen(ctx, uri, languageID(abs), 1, string(text)); err != nil {
-		return err
+		return fmt.Errorf("opening %s: %w", abs, err)
 	}
 
 	// Indexing has to finish first, or every answer below is empty but valid.
@@ -131,7 +131,7 @@ func printHover(ctx context.Context, c *client.Client, uri lsp.DocumentURI, line
 
 	hover, err := c.Hover(ctx, uri, lsp.Position{Line: line, Character: char})
 	if err != nil {
-		return err
+		return fmt.Errorf("hover: %w", err)
 	}
 	if hover == nil {
 		fmt.Printf("no hover at %d:%d\n", line, char)
@@ -150,7 +150,7 @@ func printSymbols(ctx context.Context, c *client.Client, uri lsp.DocumentURI) er
 
 	symbols, err := c.DocumentSymbol(ctx, uri)
 	if err != nil {
-		return err
+		return fmt.Errorf("document symbols: %w", err)
 	}
 	for _, s := range symbols {
 		fmt.Printf("symbol %s (kind %d)\n", s.Name, s.Kind)

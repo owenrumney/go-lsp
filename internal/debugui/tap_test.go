@@ -132,3 +132,46 @@ type rwc struct {
 	io.Writer
 	io.Closer
 }
+
+func TestTapRecoversFromInvalidFrame(t *testing.T) {
+	for _, length := range []string{"-1", "0", "abc", "9223372036854775807"} {
+		t.Run(length, func(t *testing.T) {
+			store := NewStore(nil)
+			tap := NewTap(bufRWC{&bytes.Buffer{}}, store)
+
+			if _, err := tap.Write([]byte("Content-Length: " + length + "\r\n\r\n")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tap.Write(FormatMessage([]byte(`{"jsonrpc":"2.0","method":"test"}`))); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(store.Entries(0, 10)); got != 1 {
+				t.Fatalf("got %d entries, want 1", got)
+			}
+		})
+	}
+}
+
+func TestTapKeepsMessagesBehindInvalidFrame(t *testing.T) {
+	valid := string(FormatMessage([]byte(`{"jsonrpc":"2.0","method":"test"}`)))
+	tests := map[string]string{
+		"zero length":        "Content-Length: 0\r\n\r\n",
+		"trailing header":    "Content-Length: abc\r\nContent-Type: x\r\n\r\n",
+		"missing length":     "Content-Type: x\r\n\r\n",
+		"oversized":          "Content-Length: 9223372036854775807\r\n\r\n",
+		"oversized and body": "Content-Length: 9223372036854775807\r\n\r\n{\"a\":1}",
+	}
+	for name, invalid := range tests {
+		t.Run(name, func(t *testing.T) {
+			store := NewStore(nil)
+			tap := NewTap(bufRWC{&bytes.Buffer{}}, store)
+
+			if _, err := tap.Write([]byte(invalid + valid + valid)); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(store.Entries(0, 10)); got != 2 {
+				t.Fatalf("got %d entries, want 2", got)
+			}
+		})
+	}
+}
