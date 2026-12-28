@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -93,6 +94,59 @@ func TestServerCapabilitiesSyncNoneIsUnsupported(t *testing.T) {
 	}
 	if caps.TextDocumentSync != nil {
 		t.Error("textDocumentSync: 0 should be nil")
+	}
+}
+
+func TestServerCapabilitiesUnknownSyncKindIsUnsupported(t *testing.T) {
+	for _, kind := range []string{"-1", "3", "42"} {
+		t.Run(kind, func(t *testing.T) {
+			var caps ServerCapabilities
+			if err := json.Unmarshal([]byte(`{"textDocumentSync":`+kind+`}`), &caps); err != nil {
+				t.Fatal(err)
+			}
+			if caps.TextDocumentSync != nil {
+				t.Errorf("textDocumentSync = %+v, want nil", caps.TextDocumentSync)
+			}
+		})
+	}
+}
+
+func TestServerCapabilitiesSyncSaveUnion(t *testing.T) {
+	tests := []struct {
+		name, save            string
+		wantSave, wantContent bool
+	}{
+		{"true", `true`, true, false},
+		{"false", `false`, false, false},
+		{"null", `null`, false, false},
+		{"options", `{"includeText":true}`, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var caps ServerCapabilities
+			body := `{"textDocumentSync":{"openClose":true,"change":2,"save":` + tt.save + `}}`
+			if err := json.Unmarshal([]byte(body), &caps); err != nil {
+				t.Fatal(err)
+			}
+			sync := caps.TextDocumentSync
+			if sync == nil || sync.Change != SyncIncremental || sync.OpenClose == nil || !*sync.OpenClose {
+				t.Fatalf("textDocumentSync = %+v, want incremental open/close sync", sync)
+			}
+			if got := sync.Save != nil; got != tt.wantSave {
+				t.Fatalf("save set = %v, want %v", got, tt.wantSave)
+			}
+			if got := sync.Save != nil && sync.Save.IncludeText != nil && *sync.Save.IncludeText; got != tt.wantContent {
+				t.Errorf("includeText = %v, want %v", got, tt.wantContent)
+			}
+		})
+	}
+}
+
+func TestServerCapabilitiesInvalidSyncNamesField(t *testing.T) {
+	var caps ServerCapabilities
+	err := json.Unmarshal([]byte(`{"textDocumentSync":true}`), &caps)
+	if err == nil || !strings.Contains(err.Error(), "textDocumentSync: ") {
+		t.Errorf("error = %v, want it to name textDocumentSync", err)
 	}
 }
 

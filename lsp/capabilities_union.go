@@ -1,6 +1,9 @@
 package lsp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // UnmarshalJSON accepts numeric textDocumentSync kinds. It also tolerates
 // servers that send an options object where this struct types a provider
@@ -41,7 +44,7 @@ func (c *ServerCapabilities) UnmarshalJSON(data []byte) error {
 	}
 	sync, err := textDocumentSyncFromJSON(shadow.TextDocumentSync)
 	if err != nil {
-		return err
+		return fmt.Errorf("textDocumentSync: %w", err)
 	}
 	*c = ServerCapabilities(shadow.plain)
 
@@ -80,8 +83,9 @@ func textDocumentSyncFromJSON(raw json.RawMessage) (*TextDocumentSyncOptions, er
 
 	var kind TextDocumentSyncKind
 	if err := json.Unmarshal(raw, &kind); err == nil {
-		// Client.Supports treats a non-nil field as support for sync.
-		if kind == SyncNone {
+		// Client.Supports treats a non-nil field as support, so SyncNone and
+		// kinds the spec does not define decode to nil.
+		if kind != SyncFull && kind != SyncIncremental {
 			return nil, nil
 		}
 		// Like the VS Code client, open and close documents and send
@@ -118,9 +122,9 @@ func providerBool(raw json.RawMessage) *bool {
 	return &provided
 }
 
-// semanticTokensFullFromJSON reads `full?: boolean | {delta?: boolean}`.
+// optionsFromJSON reads `boolean | options`. true yields empty options and
 // false yields nil, so unsupported reads the same as absent.
-func semanticTokensFullFromJSON(raw json.RawMessage) (*SemanticTokensFull, error) {
+func optionsFromJSON[T any](raw json.RawMessage) (*T, error) {
 	if isNull(raw) {
 		return nil, nil
 	}
@@ -130,14 +134,14 @@ func semanticTokensFullFromJSON(raw json.RawMessage) (*SemanticTokensFull, error
 		if !b {
 			return nil, nil
 		}
-		return &SemanticTokensFull{}, nil
+		return new(T), nil
 	}
 
-	var full SemanticTokensFull
-	if err := json.Unmarshal(raw, &full); err != nil {
+	var opts T
+	if err := json.Unmarshal(raw, &opts); err != nil {
 		return nil, err
 	}
-	return &full, nil
+	return &opts, nil
 }
 
 // decodeBoolOr reads `boolean | options`. disabled must point into opts; it

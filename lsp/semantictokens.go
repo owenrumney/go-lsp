@@ -117,7 +117,7 @@ func (o *SemanticTokensOptions) UnmarshalJSON(data []byte) error {
 	*o = SemanticTokensOptions(shadow.plain)
 	o.Range = providerBool(shadow.Range)
 
-	full, err := semanticTokensFullFromJSON(shadow.Full)
+	full, err := optionsFromJSON[SemanticTokensFull](shadow.Full)
 	if err != nil {
 		return err
 	}
