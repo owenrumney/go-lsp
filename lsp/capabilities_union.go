@@ -1,9 +1,13 @@
 package lsp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
-// UnmarshalJSON tolerates servers that send an options object where this
-// struct types a provider as a bool.
+// UnmarshalJSON accepts numeric textDocumentSync kinds. It also tolerates
+// servers that send an options object where this struct types a provider
+// as a bool.
 //
 // The spec types these as `boolean | XOptions`. Fields typed here as options
 // handle the union themselves through their own UnmarshalJSON and Enabled;
@@ -15,6 +19,7 @@ func (c *ServerCapabilities) UnmarshalJSON(data []byte) error {
 
 	var shadow struct {
 		plain
+		TextDocumentSync                json.RawMessage `json:"textDocumentSync,omitempty"`
 		HoverProvider                   json.RawMessage `json:"hoverProvider,omitempty"`
 		DeclarationProvider             json.RawMessage `json:"declarationProvider,omitempty"`
 		DefinitionProvider              json.RawMessage `json:"definitionProvider,omitempty"`
@@ -37,8 +42,13 @@ func (c *ServerCapabilities) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &shadow); err != nil {
 		return err
 	}
+	sync, err := textDocumentSyncFromJSON(shadow.TextDocumentSync)
+	if err != nil {
+		return fmt.Errorf("textDocumentSync: %w", err)
+	}
 	*c = ServerCapabilities(shadow.plain)
 
+	c.TextDocumentSync = sync
 	c.HoverProvider = providerBool(shadow.HoverProvider)
 	c.DeclarationProvider = providerBool(shadow.DeclarationProvider)
 	c.DefinitionProvider = providerBool(shadow.DefinitionProvider)
@@ -64,6 +74,37 @@ func isNull(raw json.RawMessage) bool {
 	return len(raw) == 0 || string(raw) == "null"
 }
 
+// textDocumentSyncFromJSON reads TextDocumentSyncOptions | TextDocumentSyncKind.
+// Pyright and typescript-language-server send the numeric form.
+func textDocumentSyncFromJSON(raw json.RawMessage) (*TextDocumentSyncOptions, error) {
+	if isNull(raw) {
+		return nil, nil
+	}
+
+	var kind TextDocumentSyncKind
+	if err := json.Unmarshal(raw, &kind); err == nil {
+		// Client.Supports treats a non-nil field as support, so SyncNone and
+		// kinds the spec does not define decode to nil.
+		if kind != SyncFull && kind != SyncIncremental {
+			return nil, nil
+		}
+		// Like the VS Code client, open and close documents and send
+		// save notifications without the document text.
+		openClose, includeText := true, false
+		return &TextDocumentSyncOptions{
+			OpenClose: &openClose,
+			Change:    kind,
+			Save:      &SaveOptions{IncludeText: &includeText},
+		}, nil
+	}
+
+	var opts TextDocumentSyncOptions
+	if err := json.Unmarshal(raw, &opts); err != nil {
+		return nil, err
+	}
+	return &opts, nil
+}
+
 func providerBool(raw json.RawMessage) *bool {
 	if isNull(raw) {
 		return nil
@@ -81,9 +122,9 @@ func providerBool(raw json.RawMessage) *bool {
 	return &provided
 }
 
-// semanticTokensFullFromJSON reads `full?: boolean | {delta?: boolean}`.
+// optionsFromJSON reads `boolean | options`. true yields empty options and
 // false yields nil, so unsupported reads the same as absent.
-func semanticTokensFullFromJSON(raw json.RawMessage) (*SemanticTokensFull, error) {
+func optionsFromJSON[T any](raw json.RawMessage) (*T, error) {
 	if isNull(raw) {
 		return nil, nil
 	}
@@ -93,14 +134,14 @@ func semanticTokensFullFromJSON(raw json.RawMessage) (*SemanticTokensFull, error
 		if !b {
 			return nil, nil
 		}
-		return &SemanticTokensFull{}, nil
+		return new(T), nil
 	}
 
-	var full SemanticTokensFull
-	if err := json.Unmarshal(raw, &full); err != nil {
+	var opts T
+	if err := json.Unmarshal(raw, &opts); err != nil {
 		return nil, err
 	}
-	return &full, nil
+	return &opts, nil
 }
 
 // decodeBoolOr reads `boolean | options`. disabled must point into opts; it

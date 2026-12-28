@@ -1,6 +1,9 @@
 package lsp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // PositionEncodingKind is a string enum naming how positions are encoded.
 type PositionEncodingKind string
@@ -621,7 +624,7 @@ func (s *SemanticTokensRequestsCapabilities) UnmarshalJSON(data []byte) error {
 
 	s.Range = providerBool(raw.Range)
 
-	full, err := semanticTokensFullFromJSON(raw.Full)
+	full, err := optionsFromJSON[SemanticTokensFull](raw.Full)
 	if err != nil {
 		return err
 	}
@@ -955,6 +958,28 @@ type TextDocumentSyncOptions struct {
 	// If present, save notifications are sent to the server. If omitted, the notifications should not be
 	// sent.
 	Save *SaveOptions `json:"save,omitempty"`
+}
+
+// UnmarshalJSON accepts the boolean and object forms of "save".
+// A literal false decodes to nil.
+func (o *TextDocumentSyncOptions) UnmarshalJSON(data []byte) error {
+	type plain TextDocumentSyncOptions
+
+	var shadow struct {
+		plain
+		Save json.RawMessage `json:"save,omitempty"`
+	}
+	if err := json.Unmarshal(data, &shadow); err != nil {
+		return err
+	}
+
+	save, err := optionsFromJSON[SaveOptions](shadow.Save)
+	if err != nil {
+		return fmt.Errorf("save: %w", err)
+	}
+	*o = TextDocumentSyncOptions(shadow.plain)
+	o.Save = save
+	return nil
 }
 
 // SaveOptions configures save-notification behavior.
